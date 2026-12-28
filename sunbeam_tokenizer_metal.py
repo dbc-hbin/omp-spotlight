@@ -185,6 +185,7 @@ def packed_windows(ids: mx.array, layout: LineLayout, limit: int):
 
 class MetalBPE:
     def __init__(self, chars, starts, rows):
+        self._chars = chars
         ids = [chars[i] or 238 + i for i in range(128)]
         self.tables = [mx.array(ids, mx.uint32), mx.from_dlpack(starts, copy=False),
                        mx.from_dlpack(rows.cast("B").cast("I"), copy=False)]
@@ -208,7 +209,7 @@ class MetalBPE:
         )
         return out
 
-    def encode_utf8(self, lines: list[bytes] | list[str], chars) -> mx.array | None:
+    def encode_utf8(self, lines: list[bytes] | list[str]) -> mx.array | None:
         """Accept encoded UTF-8 or validated ASCII; both have byte-sized offsets."""
         if max(map(len, lines)) > _LINE_BYTES:
             return None
@@ -219,15 +220,14 @@ class MetalBPE:
             batch = b"\0" + b"\0".join(lines) + b"\0"
         src = mx.array(memoryview(batch))
         return self.utf8(
-            inputs=[src, mx.array(offsets, dtype=mx.uint32), mx.from_dlpack(chars, copy=False),
+            inputs=[src, mx.array(offsets, dtype=mx.uint32), mx.from_dlpack(self._chars, copy=False),
                     self.tables[1], self.tables[2]],
             template=[("CAP", _LINE_BYTES)], grid=(_THREADS * len(lines), 1, 1),
             threadgroup=(_THREADS, 1, 1), output_shapes=[src.shape], output_dtypes=[mx.uint32], init_value=0,
         )[0]
 
     @staticmethod
-    def compact(out: mx.array, lines: list[str] | list[bytes], bos: int,
-                limit: int | None) -> tuple[mx.array, LineLayout] | None:
+    def compact(out: mx.array, lines: list[str] | list[bytes], bos: int) -> tuple[mx.array, LineLayout] | None:
         """Keep token IDs and empty-line boundaries on device."""
         delimiter = 1 << 18
         valid = (out > 0) & (out < delimiter)
@@ -241,7 +241,7 @@ class MetalBPE:
         overflow = mx.max(out) > delimiter
         mx.eval(ids, ends, counts, overflow)
         n = memoryview(ends)[-1]
-        if (limit is not None and n > limit) or overflow.item():
+        if overflow.item():
             return None
         return ids[None, :n + 1], LineLayout(n + 1, counts, ends)
 

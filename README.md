@@ -2,7 +2,9 @@
 
 [omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. Apple Silicon에서 [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 MLX와 Metal로 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
 
-**추천 모델은 `mlx-sunbeam-medium-4bit`입니다.** M5 Pro에서 새 문서 161건의 응답시간 중앙값은 232.68ms였습니다. 같은 문서에 다른 질문을 하면 저장해 둔 문맥을 재사용해 별도 측정에서 13.15ms가 걸렸습니다. 새 문서까지 24.29ms 안에 처리하려던 목표에는 도달하지 못했습니다.
+**추천 모델은 `mlx-sunbeam-medium-4bit`입니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
+
+[실제 도구 출력 비교](#실제-도구-출력-비교)에서 전달 토큰은 **76.0% 줄었고**, 원문으로 맞힌 23문제 중 22문제를 축약본으로도 맞혔습니다. [여러 파일에 걸친 검색 22건](#다중-파일-검색-재측정)에서는 수정 전 14건, 수정 후 19건을 맞혔습니다.
 
 > Sunbeam 원본과 이식한 부분에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다. 비상업적 용도로만 사용하세요. 원본 모델 가중치는 저장소에 포함하지 않습니다.
 
@@ -30,7 +32,15 @@ Sunbeam 1 Tiny (medium) | max_ev=0.7346 | kept 1/3 lines
 
 ## omp에서 사용하기
 
-기존 `omp-local-spotlight-ranking`과 설정 키와 포트가 같습니다. 두 확장을 동시에 활성화하지 마세요. 기존 설정은 그대로 읽으며, 새 설치에서는 로컬 랭킹이 꺼져 있고 모델 기본값은 `qwen3-1.7b`입니다.
+확장과 HTTP 서버는 Apple Silicon에서 **Sunbeam 1 Tiny 4비트**만 실행합니다. Low, Medium, High는 같은 체크포인트를 사용합니다. 새 설치에서는 로컬 랭킹이 꺼져 있고 기본값은 Medium입니다. 위의 독립 CLI에서는 BF16과 `--8bit`도 사용할 수 있습니다.
+
+| 설정 단계 | `/local-spotlight-ranking`에 전달할 모델 ID |
+| --- | --- |
+| Low | `mlx-sunbeam-low-4bit` |
+| Medium (기본값) | `mlx-sunbeam-medium-4bit` |
+| High | `mlx-sunbeam-high-4bit` |
+
+기존 `omp-local-spotlight-ranking`과 설정 키와 포트가 같습니다. 두 확장을 동시에 활성화하지 마세요. 저장된 모델 ID가 위 목록에 없으면 확장은 설정 파일을 덮어쓰지 않고 Medium으로 실행합니다. 서버에 `--model`을 직접 전달할 때는 위 세 ID만 허용합니다.
 
 ```sh
 omp plugin link "$PWD"
@@ -47,7 +57,11 @@ omp plugin doctor
 
 `/settings`의 **Tools → Local Spotlight Ranking: Model**에서도 선택할 수 있습니다. `from next session`이 보이면 새 세션을 시작합니다. `spotlight-ranking: local`을 확인하세요. omp의 Spotlight 연동에는 Stencil 인증이 필요할 수 있습니다. 독립 CLI는 Stencil을 사용하지 않습니다.
 
-로컬 모델을 선택하고 선호 서버 주소를 비워 두면 이 Mac에서 채점합니다. 클라우드 모델이나 원격 선호 서버를 선택하면 도구 출력이 해당 서버로 전송됩니다. `/local-spotlight-ranking off`는 확장만 끕니다. omp 자체의 Spotlight Experiment가 켜져 있으면 Stencil을 사용할 수 있습니다.
+이 확장은 Spotlight의 줄별 관련성만 채점합니다. `find`의 최종 판정과 `eval`의 `judge()`는 omp에 설정한 Judge 모델을 그대로 사용합니다. 로컬 랭킹을 켜도 이 판정 요청은 외부로 전송될 수 있습니다.
+
+로컬 랭킹을 켜 두면 omp가 시작할 때 `127.0.0.1:8791`의 서버를 확인하고, 없으면 실행합니다. 여러 세션이 서버 하나를 공유합니다. 약 60초 동안 로컬 채점 요청이 없으면 추론 워커가 종료되어 모델 메모리와 문서 캐시를 반환합니다. 다음 요청에서 모델을 다시 불러옵니다.
+
+선호 서버 주소를 비워 두면 이 Mac에서 채점합니다. 주소를 지정하면 도구 출력을 해당 서버에 보내고, 연결되지 않으면 이 Mac에서 채점합니다. `/local-spotlight-ranking off`로 로컬 랭킹을 꺼도 omp의 Spotlight Experiment가 켜져 있으면 Stencil을 사용할 수 있습니다.
 
 ### HTTP 서버를 따로 확인하기
 
@@ -63,7 +77,90 @@ uv run --frozen server.py --model mlx-sunbeam-medium-4bit
 
 `ready on http://127.0.0.1:8791/v1/spotlight`가 나오면 다른 터미널에서 `uv run --frozen smoke.py`를 실행합니다. 이 검사는 긴 입력의 정답 순위와 시간 초과 뒤 복구를 확인합니다. CLI는 문서 전체를 한 번에 채점하지만 서버는 긴 입력을 토큰 창으로 나누고 요청 기한을 적용합니다.
 
-## 무엇을 측정했나
+## 실제 도구 출력 비교
+
+소스와 로그를 고정하고, 도구 결과를 한 번만 본 모델이 정해진 값을 모두 답할 수 있는지 비교했습니다. 일부 값만 맞힌 답은 오답으로 셌습니다.
+
+| 같은 입력 23건 | 전달 토큰 | 원문 대비 절감률 | 남은 근거 줄 | 완전한 정답 |
+| --- | ---: | ---: | ---: | ---: |
+| 원문 | 78,588 | 0% | 46/46 | 23/23 |
+| 기존 축약 (`928c98c`) | 18,762 | 76.1% | 41/46 | 18/23 |
+| 설정값 보정 후 | 18,874 | 76.0% | 45/46 | 22/23 |
+
+### 다중 파일 검색 재측정
+
+`rg -n`으로 여러 파일에서 찾은 결과만 따로 비교했습니다. **22문제 중 6문제는 오답에서 정답으로, 1문제는 정답에서 오답으로 바뀌었습니다.** 전달량은 합계 265토큰 늘었습니다.
+
+| 검색 질문 | 완전한 정답: 전 → 후 | 근거 줄: 전 → 후 | 전달 토큰: 전 → 후 |
+| --- | ---: | ---: | ---: |
+| 기존 검색 S1~S6 | 2/6 → 6/6 | 8/12 → 12/12 | 2,985 → 3,062 |
+| 추가 개발 H1~H8 | 6/8 → 6/8 | 14/17 → 15/17 | 4,134 → 4,386 |
+| 조정에 쓰지 않은 V1~V8 | 6/8 → 7/8 | 13/16 → 14/16 | 4,500 → 4,436 |
+| **합계** | **14/22 → 19/22** | **35/45 → 41/45** | **11,619 → 11,884** |
+
+원문 103,047토큰 대비 절감률은 88.7%에서 88.5%로 바뀌었습니다. 기존 23건과 검색 22건에는 S1~S6이 겹칩니다. 두 표본을 합산하지 마세요.
+
+기존에 놓친 입력 창 크기, 모델 설정 키, GPU 분할 수, 요청당 줄 수를 모두 복구했습니다. 반대로 H3에서는 상수 선언이 더 많이 남으면서 `[-2048:]`이 있는 실행 코드가 빠졌습니다. H8의 파일 구간 수와 V7의 분할 기준도 놓쳤습니다. V5는 지정한 줄이 빠졌지만 같은 값이 다른 줄에 남아 정답을 맞혔습니다.
+
+[수정 전후 질문별 결과와 실행 조건](bench/results/omp-multifile-retention.json)에 실제 답과 누락 위치를 기록했습니다. 검색 대상은 두 버전 모두 `928c98c`로 고정했습니다. 매번 새 세션에서 실행 순서를 바꿔 질문당 각 버전을 두 번씩 측정했습니다. 88회 모두 호출에 성공했고, 같은 버전의 반복 실행에서 전달본 해시와 답이 일치했습니다. 표에는 중복 없이 한 번씩만 셌습니다. 개발에 쓰지 않은 질문은 같은 저장소의 8건뿐입니다.
+
+기존 24문제도 수정본으로 다시 실행했습니다. 이전에 도구 경로를 잘못 지정한 S8은 이번에 정답을 맞혔지만, `grep` 자체의 파일당 50건 제한으로 지정한 근거 한 줄이 축약 전부터 없었습니다. 전후 비교에는 기존과 같은 23쌍만 사용했습니다.
+
+### 기존 도구별 측정 (`928c98c`)
+
+다음 표는 설정값 보정 **전**의 기록입니다. 한 세션에는 도구 원문을, 다른 세션에는 omp가 줄인 결과를 전달했습니다.
+
+| 도구와 입력 | 비교 쌍 | 원문 → 전달 토큰 | 절감률 | 남은 근거 줄 | 정답 수: 원문 → 축약 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `read` 소스 파일 | 8 | 16,870 → 7,952 | 52.9% | 17/18 | 8 → 7 |
+| `bash`로 여러 파일에서 `rg -n` 검색 | 6 | 29,530 → 2,985 | 89.9% | 8/12 | 6 → 2 |
+| omp 내장 `grep` | 1 | 1,162 → 527 | 54.6% | 2/2 | 1 → 1 |
+| `bash`로 오류 로그 읽기 | 8 | 31,026 → 7,298 | 76.5% | 14/14 | 8 → 8 |
+| **합계** | **23** | **78,588 → 18,762** | **76.1%** | **41/46** | **23 → 18** |
+
+### 보정 전에는 어떤 근거가 빠졌나
+
+`rg` 검색 6건 중 4건에서 서로 다른 파일에 있는 값 두 개 중 하나만 남았습니다. 예를 들어 S3에서 입력 창 크기와 원격 서버 연결 제한 시간을 물었을 때 `preferred.py`의 `0.7`은 남았지만 `ranking.py`의 `WINDOW_TOKENS = 8000`은 빠졌습니다. 답은 `8000|0.7`에서 `?|0.7`로 바뀌었습니다.
+
+나머지 누락은 `read` 한 건입니다. 캐시 개수와 용량은 보였지만 압축에 필요한 최소 길이 `4096`은 보이지 않았습니다. 값 단위로 세면 전체 52개 중 47개(90.4%)가 맞았습니다.
+
+빠진 5줄은 모두 각 세션의 보관 원문에 있었습니다. **정확한 설정값이 필요하면 생략 구간을 다시 읽으세요.** 예를 들어 `[cut: local://0.log]`가 있으면 `local://0.log:4:raw`처럼 해당 출력의 줄 번호를 지정합니다. 소스 위치를 알면 `ranking.py:16:raw`처럼 직접 읽을 수도 있습니다. 이번 비교에서는 재조회하지 않았습니다.
+
+### 측정 조건과 해석
+
+- [질문별 원문·축약 답변, 근거 위치, 실행 인자와 로그 생성법](bench/results/omp-tool-retention-928c98c.json)을 기록했습니다. 소스 읽기 8건, 검색 8건, [기존 오류 사례](calibrate.py)에 고정 시드 84로 잡음 220줄씩을 섞은 로그 8건입니다.
+- omp 19.8.15에서 `openai-codex/gpt-6.3-astra`가 질문당 도구를 한 번 호출했습니다. 채점은 로컬 `mlx-sunbeam-medium-4bit`가 맡았습니다. 24문제 × 2조건으로 새 세션 48개를 사용했고, 원문과 축약본의 실행 순서를 번갈아 바꿨습니다. 세션별 설정으로 `scoreFree=0`, 원문은 `holdout=1`, 축약은 `holdout=0`으로 고정했습니다.
+- S8은 축약 쪽에서 모델이 `grep` 경로에 설명을 붙여 도구 실행부터 실패했습니다. 두 입력을 비교할 수 없어 표에서는 제외했습니다. 이 실패까지 포함한 최초 시도 정답은 원문 24/24, 축약 18/24입니다. 나머지 23쌍은 양쪽의 축약 전 텍스트가 일치했습니다.
+- 절감률은 `1 − 전달 토큰 합계 / 원문 토큰 합계`입니다. `spotlight:shape`의 `plainTokens`와 `outTokens`를 실제 전달 길이와 대조했습니다. 짧아서 그대로 전달된 2건도 포함합니다. 전체 대화나 과금 토큰의 절감률은 아닙니다.
+- 질문과 정답, 필요한 줄을 먼저 정했습니다. 들여쓰기와 도구의 위치 표시를 제외하고 근거 줄 전체가 있는지 확인했습니다. 답은 양끝 공백을 제외하고 값과 순서가 모두 일치해야 정답입니다. 한 저장소의 소규모 단발 비교로, 파일별 채점만의 효과나 일반적인 작업 성공률을 나타내지는 않습니다.
+
+## 여러 파일을 검색할 때 달라지는 점
+
+로컬 Sunbeam에서 omp가 구체적인 질문 없이 중요한 줄을 골라 달라고 할 때는 [서버](server.py)가 `intent`를 질문으로 쓰고, 비어 있으면 `task`를 씁니다. 다음 조건을 모두 만족할 때만 [파일별 채점](ranking.py)을 적용합니다.
+
+- 모든 줄이 `경로:행번호:내용` 형식이고 같은 경로가 연속된 구간이 2~8개입니다. 각 구간은 16줄 이상이어야 합니다.
+- 질문은 omp의 기본 `line` 질문 하나이고, `intent`나 `task`에 실제 요청이 있습니다.
+
+각 구간을 따로 읽고 원래 줄 순서대로 점수를 돌려줍니다. 짧은 행이 몰린 구간만 남는 현상을 줄이기 위해 점수에 `√(min(행 길이, 256) / 256)`을 곱합니다. 길이는 경로와 행 번호를 포함한 문자 수입니다.
+
+`WINDOW_TOKENS: Final = 8000`처럼 대문자 상수에 숫자, 문자열, 불리언으로 시작하는 값을 대입하는 줄은 짧아도 모델 점수를 그대로 씁니다. 변수 참조나 비교식에는 기존 길이 보정을 적용합니다. 특정 줄을 무조건 남기지는 않습니다. 구체적인 질문이 있거나 형식이 섞이면 기존 채점 방식을 유지합니다.
+
+4비트 [문서 캐시](sunbeam_kv.py)는 워커마다 최근에 쓴 문서 최대 8개를 보관합니다. 저장한 배열의 합계가 64MiB를 넘으면 가장 오래 쓰지 않은 문서부터 뺍니다. 이 한도는 워커 전체 메모리가 아닙니다. 한 토큰 창에 들어가는 문서만 캐시하고, 질문별 점수는 매번 다시 계산합니다. [워커](sunbeam_worker.py)가 약 60초간 요청을 받지 않아 종료되면 캐시도 사라집니다.
+
+M5 Pro에서 파일 3개를 검색한 결과 218줄과 별도의 새 입력을 단일 캐시와 다중 캐시로 번갈아 채점했습니다. 아래는 워밍업 후 로컬 HTTP 왕복 시간의 중앙값입니다. 파일별 채점은 양쪽에서 동일하게 켰습니다.
+
+| 입력 | 비교 쌍 | 단일 캐시 | 다중 캐시 |
+| --- | ---: | ---: | ---: |
+| 같은 결과와 질문 반복 | 10 | 510.4ms | 65.1ms |
+| 같은 결과에 다른 질문 | 6 | 483.0ms | 33.0ms |
+| 세 파일 중 한 파일만 변경 | 6 | 521.6ms | 231.7ms |
+| 매번 새로운 검색 결과 208줄 | 6 | 328.6ms | 341.1ms |
+
+이 비교에서 두 방식의 줄별 점수는 같았습니다. 문서가 전부 새로우면 재사용할 계산이 없어 이 표본에서는 오히려 느렸습니다.
+
+## 이전 단일 문서 벤치마크
+
+아래는 파일별 채점과 다중 문서 캐시 도입 전인 `52da06c`의 기록입니다. 현재 omp가 실제로 전달하는 토큰 수나 정답 보존율을 측정한 값은 아닙니다.
 
 측정 장치는 Apple M5 Pro, 런타임은 MLX 0.33.0입니다. [측정 요약과 소스 해시](bench/results/sunbeam-original-g32-queue-headroom-audit.json)에 사용한 모델은 Medium 4비트입니다. 별도 학생 모델로 요청을 보내거나 입력 일부를 생략하지 않았습니다.
 
@@ -92,9 +189,9 @@ uv run --frozen server.py --model mlx-sunbeam-medium-4bit
 | [Sunbeam Low 4비트, 그룹 64](bench/results/model-mlx-sunbeam-low-4bit.json) | 90.28% | 176.90ms |
 | [Sunbeam Medium 4비트, 그룹 64](bench/results/model-mlx-sunbeam-medium-4bit.json) | 91.61% | 242.91ms |
 | [Sunbeam High 4비트, 그룹 64](bench/results/model-mlx-sunbeam-high-4bit.json) | 91.38% | 359.33ms |
-| [Sunbeam Medium 4비트, 그룹 32, 현재 워커](bench/results/sunbeam-original-g32-queue-headroom-quality.json) | 92.20% | 237.61ms |
+| [Sunbeam Medium 4비트, 그룹 32, 단일 문서 워커](bench/results/sunbeam-original-g32-queue-headroom-quality.json) | 92.20% | 237.61ms |
 
-위 표는 같은 161개 평가 입력을 사용한 과거 실험과 최종 품질 검증을 모은 것입니다. 모델별 질문 형식과 실행 경로가 달라 시간 차이를 양자화만의 효과로 해석할 수 없습니다. 마지막 행은 품질 검증 실행의 시간이며 위의 워커 속도 전용 실행과 구분했습니다.
+위 표는 같은 161개 평가 입력을 사용한 과거 실험 기록입니다. 현재 선택할 수 있는 모델 목록은 [omp에서 사용하기](#omp에서-사용하기)에 있습니다. 모델별 질문 형식과 실행 경로가 달라 시간 차이를 양자화만의 효과로 해석할 수 없습니다. 마지막 행은 품질 검증 실행의 시간이며 위의 워커 속도 전용 실행과 구분했습니다.
 
 [최종 품질 검증](bench/results/sunbeam-original-g32-queue-headroom-quality.json)에서 표준 161건은 92.20%, JS·TS·검색·JSON·오류 로그 160건은 80.44%였습니다. 최적화 전의 **같은 그룹 32 모델**과 비교하면 321건 모두 1위와 Recall이 같았습니다. 최대 점수 차이는 `2.98e-7`이었습니다. BF16 원본과 모든 점수가 같다는 뜻은 아닙니다.
 
@@ -122,17 +219,20 @@ uv run --frozen server.py --model mlx-sunbeam-medium-4bit
 
 ## 결과 확인과 재실행
 
-기록된 시간과 메모리, 워커와 추론 모듈의 SHA-256을 확인하려면 아래 명령을 실행합니다. 가중치를 다운로드하지 않습니다.
+기존 Windows용 RaceIQ 비교 도구와 구형 모델 차트 생성기는 [이전 버전의 bench 디렉터리](https://github.com/dbc-hbin/omp-spotlight-mlx/tree/928c98cc112c60dfa444ebfb1fc0cc715ca054f1/bench)에 있습니다. 실험 입력과 결과, 그래프는 현재 `bench/`에도 남아 있습니다.
+
+이전 단일 문서 실험의 시간과 메모리, 워커와 추론 모듈의 SHA-256을 확인하려면 측정 당시 커밋이 있는 Git 저장소에서 아래 명령을 실행합니다. 현재 파일을 바꾸거나 가중치를 다운로드하지 않습니다.
 
 ```sh
 python3 - <<'PY'
-import hashlib, json, statistics
+import hashlib, json, statistics, subprocess
 from pathlib import Path
 p = Path('bench/results')
 a = json.loads((p / 'sunbeam-original-g32-queue-headroom-audit.json').read_text())
 w = json.loads((p / 'sunbeam-original-g32-worker-queue-headroom.json').read_text())
 for path, digest in a['module_sha256'].items():
-    assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest, path
+    source = subprocess.check_output(['git', 'show', f'52da06c29607908d35230c8ac08cd7363a45cf76:{path}'])
+    assert hashlib.sha256(source).hexdigest() == digest, path
 print('fresh p50 (ms):', statistics.median(x['ms'] for x in w['measurements']))
 print('max observed (MB):', round(a['max_observed_mb'], 2))
 for name, run in a['quality'].items():
@@ -148,4 +248,3 @@ PY
 - [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
 - 원본 확장과 로컬 서버의 출처 및 MIT 고지는 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)에 있습니다.
 - 모델 구조는 [MLX LM의 Gemma 4 구현](https://github.com/ml-explore/mlx-lm/blob/v0.32.2/mlx_lm/models/gemma4_text.py)을, 융합 커널의 열 배치는 [ippon의 qgemm](https://github.com/sqwishai/ippon/blob/2d6e588d3ec4677a62c30a3bff6d24ccea5debf5/src/ippon/kernels/qgemm.py)을 참고했습니다.
-- `sunbeam_student.npz`와 `sunbeam_evaljs.npz`는 별도 Adaptive 실험용 소형 파일입니다. 위의 Medium 4비트 경로에서는 사용하지 않습니다.

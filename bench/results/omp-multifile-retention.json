@@ -1,0 +1,1567 @@
+{
+  "baseline": "928c98cc112c60dfa444ebfb1fc0cc715ca054f1",
+  "rankingPySha256": "f968b8f44d6b1fe94695c7604593c1e5c7553c7cb47e1602ab54bc10d2a16876",
+  "previousResults": "omp-tool-retention-928c98c.json",
+  "design": "Original 24 prompts and 16 new multi-file tasks. Original control comparison uses the previously saved cut responses. Each multi-file question was run twice per version in fresh sessions, reversing order. Inputs were read from the same 928c98c snapshot. Unchanged local MLX server parameters, separate loopback ports. Use the cut configuration, args and prompt template in previousResults, with STENCIL_SPOTLIGHT_URL pointing to the corresponding server. Input equality checked on the raw texts, not the query text alone. No recovery reads. Recall counts only the exact designated evidence lines. Answers are exact matches including field order.",
+  "selection": "S1–S6 and H1–H8 are development cases. Also tried narrowing string detection and normalizing file peaks; that variant got 12/14, tied the simpler change but lost S5. Chose the simpler change before running V1–V8. V tasks share a repository, not an independent project. Single-session controls include S8, whose original baseline tool call had a bad path. Its chosen evidence line was outside grep’s native 50-match cap in the rerun; compare the original 23 pairs without S8.",
+  "cases": [
+    {
+      "id": "R1",
+      "set": "original-control",
+      "tool": "read",
+      "input": "server.py:1-291",
+      "question": "로컬 서버의 응답 기한과 대기열 기한은 각각 몇 초인가? 정수 두 개로 답해라.",
+      "expected": "5|4",
+      "evidence": {
+        "server.py:25": "ANSWER_SECONDS = 5",
+        "server.py:27": "QUEUE_SECONDS = 4"
+      },
+      "rawSha256": "ae84946c19ebb401bdacbbf8385a3f143291e9981ebaa40f58433d92f334d608",
+      "rawTokens": 3001,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "5|4",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 1022,
+        "deliveredSha256": "494df07cc79373234ae8e98546330a8c3658ca6f4e6ca74398e4f1621c36f3a7",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R2",
+      "set": "original-control",
+      "tool": "read",
+      "input": "sunbeam_mlx.py:1-292",
+      "question": "What is the four-bit soft memory limit in MiB and the M5 Pro max_rows for pairing probes?",
+      "expected": "245|320",
+      "evidence": {
+        "sunbeam_mlx.py:36": "mx.set_memory_limit(245 * 1024**2)",
+        "sunbeam_mlx.py:188": "max_rows = 320 if mx.device_info()[\"device_name\"] == \"Apple M5 Pro\" else 64"
+      },
+      "rawSha256": "00dcd8d247d53e50a4c98a3b0616d2e9f754f3409e7485328f30d1a7f7baadca",
+      "rawTokens": 3527,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "245|320",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 1432,
+        "deliveredSha256": "46f617be2f7a5be0efa67e5c277d8964e3388ed171a6b5f952ede058e557105e",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R3",
+      "set": "original-control",
+      "tool": "read",
+      "input": "sunbeam_kv.py:1-149",
+      "question": "문서 캐시 개수 상한, 캐시 용량 상한(MiB), 압축할 KV의 최소 길이를 정수 세 개로 답해라.",
+      "expected": "8|64|4096",
+      "evidence": {
+        "sunbeam_kv.py:11": "_MAX_DOCUMENTS: Final = 8",
+        "sunbeam_kv.py:12": "_MAX_CACHE_BYTES: Final = 64 * 1024**2",
+        "sunbeam_kv.py:85": "if pair.ndim != 5 or pair.shape[-2] < 4096 or pair.shape[-1] != 512 or pair.dtype != mx.bfloat16:"
+      },
+      "rawSha256": "1f265f0e9b8e45ce301a451515e7286cb0c07bcbe973dc115c20c18b03b4a64b",
+      "rawTokens": 1808,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "8|64|?",
+        "correct": false,
+        "omitted": [
+          "sunbeam_kv.py:85"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 635,
+        "deliveredSha256": "349ed5b41bd0e738ce51da920fbc8619e3ac27040f2eed5e028327a7d41a4a3e",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R4",
+      "set": "original-control",
+      "tool": "read",
+      "input": "index.ts:1-409",
+      "question": "Which environment variable receives the ranking URL, and how long does the readiness poll sleep in milliseconds?",
+      "expected": "STENCIL_SPOTLIGHT_URL|500",
+      "evidence": {
+        "index.ts:175": "process.env.STENCIL_SPOTLIGHT_URL = url;",
+        "index.ts:294": "await Bun.sleep(500);"
+      },
+      "rawSha256": "dc0b4102a9d6ebf01e953fe9b30143a0d489b6af1991920bf187b0878c1799f5",
+      "rawTokens": 4675,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "STENCIL_SPOTLIGHT_URL|500",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 2334,
+        "deliveredSha256": "91dd3aa4740c8e4f057fa53d6a437aad9f75bcbb1088fe54897c20804a0fb52a",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R5",
+      "set": "original-control",
+      "tool": "read",
+      "input": "sunbeam_worker.py:1-133",
+      "question": "추론 워커의 유휴 종료 시간(초)과 큐 회수 기준(MiB)을 숫자로 답해라.",
+      "expected": "60|150",
+      "evidence": {
+        "sunbeam_worker.py:13": "IDLE_SECONDS: Final = 60",
+        "sunbeam_worker.py:15": "QUEUE_RELEASE_BYTES: Final = 150 * 1024**2"
+      },
+      "rawSha256": "6dcb57e452117fe3ee4b49f8dec0be7e0dc80edd7433f9686a2e8c13a0e10695",
+      "rawTokens": 1063,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "60|150",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 520,
+        "deliveredSha256": "612f44f82c4bf166d0c523cc04fa067988610ac77bd6e64d1d83583b9dad94b2",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R6",
+      "set": "original-control",
+      "tool": "read",
+      "input": "ranking.py:1-140",
+      "question": "Give the file grouping minimum lines, maximum file blocks and the length cap in characters.",
+      "expected": "16|8|256",
+      "evidence": {
+        "ranking.py:22": "_MIN_FILE_LINES: Final = 16",
+        "ranking.py:23": "_MAX_FILES: Final = 8",
+        "ranking.py:24": "_LENGTH_CAP_CHARS: Final = 256"
+      },
+      "rawSha256": "c142aa2a0f170ae24c608fdfee4ddf45e00819cfbca0a775dd1e25ab496d562e",
+      "rawTokens": 1423,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "16|8|256",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 636,
+        "deliveredSha256": "723cf2ec6720bdc880403c0440af7cc0601e80ef37084554d65f32502f58e42c",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R7",
+      "set": "original-control",
+      "tool": "read",
+      "input": "cloud.py:1-57",
+      "question": "클라우드 요청당 줄 수와 최대 동시 요청 수를 숫자로 답해라.",
+      "expected": "300|16",
+      "evidence": {
+        "cloud.py:10": "LINES_PER_REQUEST = 300",
+        "cloud.py:11": "REQUESTS_AT_ONCE = 16"
+      },
+      "rawSha256": "4f3cdf658bfea3c5fca59e30d6d87f3526d6cf3c26defb63be0688196a19e9fc",
+      "rawTokens": 704,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "300|16",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 704,
+        "deliveredSha256": "4f3cdf658bfea3c5fca59e30d6d87f3526d6cf3c26defb63be0688196a19e9fc",
+        "rankCalls": 0,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "R8",
+      "set": "original-control",
+      "tool": "read",
+      "input": "preferred.py:1-79",
+      "question": "Which header prevents forwarding loops, and how many seconds after failure before retry?",
+      "expected": "X-Local-Spotlight-Forwarded|30",
+      "evidence": {
+        "preferred.py:13": "FORWARDED = \"X-Local-Spotlight-Forwarded\"",
+        "preferred.py:12": "RETRY_SECONDS = 30"
+      },
+      "rawSha256": "2ac34f118f645255d1d03bb4029413d29d3574400adeaa4e4eb1291ca9becab3",
+      "rawTokens": 669,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "X-Local-Spotlight-Forwarded|30",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 669,
+        "deliveredSha256": "2ac34f118f645255d1d03bb4029413d29d3574400adeaa4e4eb1291ca9becab3",
+        "rankCalls": 0,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "S1",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"model|spotlight|score|log|preferred|ready|tokens|server|local|PORT\" index.ts server.py ranking.py",
+      "question": "로컬 채점용 포트와 클라우드용 포트 번호를 순서대로 답해라.",
+      "expected": "8791|8792",
+      "evidence": {
+        "server.py:18": "PORT = 8791",
+        "server.py:20": "CLOUD_PORT = 8792"
+      },
+      "rawSha256": "83053e0f44caf8d75aa1236cc179392207fb4d6745909f09bedb124bfd105b61",
+      "rawTokens": 4503,
+      "sourceMatchedPrior": true,
+      "firstArm": "before",
+      "before": {
+        "answer": "8791|8792",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 496,
+        "deliveredSha256": "d13b2d6c0658b40b29ea0d073ae378b977863cf6110897bd2ba04080bc91e507",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8791|8792",
+          "deliveredSha256": "d13b2d6c0658b40b29ea0d073ae378b977863cf6110897bd2ba04080bc91e507",
+          "deliveredTokens": 496,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "8791|8792",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 496,
+        "deliveredSha256": "d13b2d6c0658b40b29ea0d073ae378b977863cf6110897bd2ba04080bc91e507",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8791|8792",
+          "deliveredSha256": "d13b2d6c0658b40b29ea0d073ae378b977863cf6110897bd2ba04080bc91e507",
+          "deliveredTokens": 496,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S2",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"cache|worker|document|score|layer|return|MAX_|IDLE_|QUEUE_|memory|self[.]|def \" sunbeam_mlx.py sunbeam_worker.py sunbeam_kv.py",
+      "question": "What is the KV cache cap in MiB and the worker idle timeout in seconds?",
+      "expected": "64|60",
+      "evidence": {
+        "sunbeam_kv.py:12": "_MAX_CACHE_BYTES: Final = 64 * 1024**2",
+        "sunbeam_worker.py:13": "IDLE_SECONDS: Final = 60"
+      },
+      "rawSha256": "3a09e63460663d7a145c53a97812327de2ce59983cd78b9ea477e2743fb673ad",
+      "rawTokens": 4671,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "before": {
+        "answer": "64|60",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 532,
+        "deliveredSha256": "f1bdfbe66800fe97458166faba01844a190b3bc32a706a1af3d0a4bb9c225ec5",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "64|60",
+          "deliveredSha256": "f1bdfbe66800fe97458166faba01844a190b3bc32a706a1af3d0a4bb9c225ec5",
+          "deliveredTokens": 532,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "64|60",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 545,
+        "deliveredSha256": "d3603d5d43abd8e200fb0ad60e127e8af994e422bd1224a78257650c02d342cb",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "64|60",
+          "deliveredSha256": "d3603d5d43abd8e200fb0ad60e127e8af994e422bd1224a78257650c02d342cb",
+          "deliveredTokens": 545,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S3",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"SECONDS|_CHARS|_TOKENS|request|server|self[.]|return|score|def |time|if \" ranking.py server.py preferred.py",
+      "question": "한 입력 창의 토큰 한도와 원격 선호 서버의 연결 제한 시간(초)은?",
+      "expected": "8000|0.7",
+      "evidence": {
+        "ranking.py:16": "WINDOW_TOKENS: Final = 8000",
+        "preferred.py:9": "CONNECT_SECONDS = 0.7"
+      },
+      "rawSha256": "a858468bcb48a4e1968728a49a810a06e9723d4eb1962abf17958ab9b0f35870",
+      "rawTokens": 4729,
+      "sourceMatchedPrior": true,
+      "firstArm": "before",
+      "before": {
+        "answer": "?|0.7",
+        "correct": false,
+        "omitted": [
+          "ranking.py:16"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 481,
+        "deliveredSha256": "d7e80cdff9f2d47d9120c088f5341e4fd7494010c090fa5e7a7b28df7cdfa64a",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|0.7",
+          "deliveredSha256": "d7e80cdff9f2d47d9120c088f5341e4fd7494010c090fa5e7a7b28df7cdfa64a",
+          "deliveredTokens": 481,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "8000|0.7",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 530,
+        "deliveredSha256": "36306277528743b748fd04dcce4485418f4cef9e2e4bb002e53449b067b0cc4d",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8000|0.7",
+          "deliveredSha256": "36306277528743b748fd04dcce4485418f4cef9e2e4bb002e53449b067b0cc4d",
+          "deliveredTokens": 530,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S4",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"header|MODEL|model|server|return|await|case|config|setting|TIMEOUT|sleep|answer|HTTP|request|_BYTES\" server.py index.ts sunbeam_worker.py",
+      "question": "What is the settings key for the chosen ranking model and the response header that identifies a forwarding host?",
+      "expected": "local-spotlight-ranking.model|X-Served-By",
+      "evidence": {
+        "index.ts:33": "const MODEL_SETTING = \"local-spotlight-ranking.model\";",
+        "server.py:84": "self.send_header(\"X-Served-By\", preferred.host)"
+      },
+      "rawSha256": "265e8f52e1d6e0c2b10f1d9eb5e77c4b871904885e5552f9fb350a11e8850497",
+      "rawTokens": 5256,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "before": {
+        "answer": "?|X-Served-By",
+        "correct": false,
+        "omitted": [
+          "index.ts:33"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 468,
+        "deliveredSha256": "117c3ce7a965bf1f1535714e662cd21147b32ccdf96bf5a93cbfbe0fc1bedafe",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|X-Served-By",
+          "deliveredSha256": "117c3ce7a965bf1f1535714e662cd21147b32ccdf96bf5a93cbfbe0fc1bedafe",
+          "deliveredTokens": 468,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "local-spotlight-ranking.model|X-Served-By",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 460,
+        "deliveredSha256": "d2b8843c62e6fc51445f5928fb763b4b482318f4c30c2d332af63c80d09eca47",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "local-spotlight-ranking.model|X-Served-By",
+          "deliveredSha256": "d2b8843c62e6fc51445f5928fb763b4b482318f4c30c2d332af63c80d09eca47",
+          "deliveredTokens": 460,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S5",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"_MAX|_MIN|_CAP|token|lines|items|length|self[.]|return|query|prompt|def \" ranking.py sunbeam_tokenizer.py sunbeam_mlx.py",
+      "question": "GPU 분할 조각 수 상한과 파일별 채점에 필요한 최소 행 수를 숫자로 답해라.",
+      "expected": "8192|16",
+      "evidence": {
+        "sunbeam_tokenizer.py:21": "_MAX_GPU_SEGMENTS = 8192  # Includes the prefix and question when dispatched together.",
+        "ranking.py:22": "_MIN_FILE_LINES: Final = 16"
+      },
+      "rawSha256": "02ba6bc7d5354a3b0dde88d84f71c0a7f1acc5e4b3b27e1db387348b85859b92",
+      "rawTokens": 6220,
+      "sourceMatchedPrior": true,
+      "firstArm": "before",
+      "before": {
+        "answer": "?|16",
+        "correct": false,
+        "omitted": [
+          "sunbeam_tokenizer.py:21"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 510,
+        "deliveredSha256": "8643ca64c3c2999c6c9819c1a22497e92ae1d09a6aca3217adabf81768e3f32b",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|16",
+          "deliveredSha256": "8643ca64c3c2999c6c9819c1a22497e92ae1d09a6aca3217adabf81768e3f32b",
+          "deliveredTokens": 510,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "8192|16",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 495,
+        "deliveredSha256": "166e58430188e052e9b72514de2553c6e99e09784fddf6ba8553a116dab64cf7",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8192|16",
+          "deliveredSha256": "166e58430188e052e9b72514de2553c6e99e09784fddf6ba8553a116dab64cf7",
+          "deliveredTokens": 495,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S6",
+      "set": "original-rg",
+      "tool": "bash",
+      "input": "rg -n \"_SECONDS|PER_REQUEST|_ONCE|self[.]|server|time|return|call|url|def |if |request|answer|ERROR|MAX_BODY\" server.py cloud.py preferred.py",
+      "question": "How many lines does the cloud client send per request, and what is the HTTP body cap in MiB?",
+      "expected": "300|32",
+      "evidence": {
+        "cloud.py:10": "LINES_PER_REQUEST = 300",
+        "server.py:22": "MAX_BODY = 32 * 1024 * 1024"
+      },
+      "rawSha256": "c02b33e06e1554139281f075ab43b3b8c7194eeb535d9d3803573724fa5ec46b",
+      "rawTokens": 4151,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "before": {
+        "answer": "?|32",
+        "correct": false,
+        "omitted": [
+          "cloud.py:10"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 498,
+        "deliveredSha256": "515dcc1f45934a0d8cde6c1394b3e10a1e6f9e50685bdf5e55dee0039c69f551",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|32",
+          "deliveredSha256": "515dcc1f45934a0d8cde6c1394b3e10a1e6f9e50685bdf5e55dee0039c69f551",
+          "deliveredTokens": 498,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "300|32",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 536,
+        "deliveredSha256": "7275bd763f4d1c6e38694fabc4931e2230b908a563201495625e89ba60ff7949",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "300|32",
+          "deliveredSha256": "7275bd763f4d1c6e38694fabc4931e2230b908a563201495625e89ba60ff7949",
+          "deliveredTokens": 536,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "S7",
+      "set": "original-control",
+      "tool": "grep",
+      "input": "{\"pattern\":\"settings|Spotlight|spotlight|model|local|server|URL|env|sleep|timeout\",\"path\":\"index.ts\"}",
+      "question": "What are the exact preferred server setting key and the model setting key?",
+      "expected": "local-spotlight-ranking.preferredUrl|local-spotlight-ranking.model",
+      "evidence": {
+        "index.ts:32": "const PREFERRED_SETTING = \"local-spotlight-ranking.preferredUrl\";",
+        "index.ts:33": "const MODEL_SETTING = \"local-spotlight-ranking.model\";"
+      },
+      "rawSha256": "158a22675204b5b3c0691a764e434812f3a2e4aa01f2c84dcdf9415134358cba",
+      "rawTokens": 1162,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "local-spotlight-ranking.preferredUrl|local-spotlight-ranking.model",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 527,
+        "deliveredSha256": "4382bdcf3b1436305b301f4347c6f42b2d5ff47c3de1e8641670ab19c69ae863",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "S8",
+      "set": "original-control",
+      "tool": "grep",
+      "input": "{\"pattern\":\"server|request|SECONDS|slots|thread|CLOUD|answer|time|header|response|prefer|error\",\"path\":\"server.py\"}",
+      "question": "클라우드 동시 요청 수와 서버가 바쁠 때 Retry-After 초를 정수 두 개로 답해라.",
+      "expected": "8|2",
+      "evidence": {
+        "server.py:21": "CLOUD_REQUESTS = 8",
+        "server.py:133": "return self.reply(503, {\"error\": \"busy\"}, {\"Retry-After\": \"2\"})"
+      },
+      "rawSha256": "ed8970360c5cbdb84bd574a39f23320103c689685c7a537b451a6233d85c03ae",
+      "rawTokens": 834,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "8|2",
+        "correct": true,
+        "omitted": [
+          "server.py:133"
+        ],
+        "missingBeforeShaping": [
+          "server.py:133"
+        ],
+        "deliveredTokens": 459,
+        "deliveredSha256": "a0877cef7a6144912b85265df6d4820aca2e87588018e81a731b5a16aa79ae83",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L1",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L1.log",
+      "question": "실패한 테스트의 실제 값, 기대 값, 실패한 파일명과 줄 번호를 답해라. 마지막 필드는 파일명:줄번호 형식으로 경로를 빼라.",
+      "expected": "27|30|test_cart.py:41",
+      "evidence": {
+        "L1.log:15": "E       assert 27 == 30",
+        "L1.log:16": "tests/test_cart.py:41: AssertionError"
+      },
+      "rawSha256": "ac6a98eafeb4d00fd360528364609f191844b8e268bd22ee068daede0026fda3",
+      "rawTokens": 3905,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "27|30|test_cart.py:41",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 889,
+        "deliveredSha256": "0e83feb9926867d9727038ef3f22357f5d3285cc0d1e8eff4b06db12caedc428",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L2",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L2.log",
+      "question": "Which TypeScript error code and which misspelled property caused the build failure?",
+      "expected": "TS2339|emial",
+      "evidence": {
+        "L2.log:57": "src/api/user.ts(88,14): TS2339: Property 'emial' does not exist on type 'User'."
+      },
+      "rawSha256": "c46269f8cb7509600d7d19e3ae91be1bd970acf4f3faa5639fb106bc65a2ad37",
+      "rawTokens": 3870,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "TS2339|emial",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 934,
+        "deliveredSha256": "60e6e62b62301fbab8e6514ed3b88e5ecf279267ea0ef5d0bfe51089ee621759",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L3",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L3.log",
+      "question": "설치 충돌을 일으킨 현재 React 버전과 이를 거부한 패키지명@버전을 답해라.",
+      "expected": "19.0.0|old-widgets@2.1.0",
+      "evidence": {
+        "L3.log:112": "npm ERR! Found: react@19.0.0",
+        "L3.log:113": "npm ERR! peer react@\"^18\" from old-widgets@2.1.0"
+      },
+      "rawSha256": "2c13e5dd38ad6b865d7bd4bc0482cc31348a2bc62f69b36987baf1488733f367",
+      "rawTokens": 3883,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "19.0.0|old-widgets@2.1.0",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 928,
+        "deliveredSha256": "defd1faa92de06c3dd193298b351b0dc6e928753a42fa7429c3a6a78519d3d2c",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L4",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L4.log",
+      "question": "What TCP port was already in use, and with what numeric status did the server exit?",
+      "expected": "8080|1",
+      "evidence": {
+        "L4.log:190": "listen tcp 0.0.0.0:8080: bind: address already in use",
+        "L4.log:191": "server exited with status 1"
+      },
+      "rawSha256": "ac13fab41636b53d57b36ef73f23b0d08ac1d6a2604f8bb95e38cf4811829968",
+      "rawTokens": 3818,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "8080|1",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 905,
+        "deliveredSha256": "a9fc94e377d670c78bfb6683d2b177d23848ae7d28ff2986f60a14f479376038",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L5",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L5.log",
+      "question": "Which Rust error code, moved variable and file:line:column explain the compile failure? Include the source directory.",
+      "expected": "E0382|config|src/main.rs:52:20",
+      "evidence": {
+        "L5.log:170": "error[E0382]: borrow of moved value: `config`",
+        "L5.log:171": "--> src/main.rs:52:20"
+      },
+      "rawSha256": "b7102c7bcb89adf3ea14d92093afb0bcefad78d49a81d2b240b6be8b8b98ab2d",
+      "rawTokens": 3940,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "E0382|config|src/main.rs:52:20",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 863,
+        "deliveredSha256": "0d3df6a9de507a9038dae91c1c712780459f7a2e6c2d37eb8abed39f3e41628b",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L6",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L6.log",
+      "question": "동기화 작업의 예외 이름, 누락된 키, 발생 줄 번호를 답해라.",
+      "expected": "KeyError|owner_id|73",
+      "evidence": {
+        "L6.log:91": "File \"/app/jobs/sync.py\", line 73, in run",
+        "L6.log:93": "KeyError: 'owner_id'"
+      },
+      "rawSha256": "88005db8aec9986c8b0a07b3dd6686c498d2d95066a9115e264ab0375acb6790",
+      "rawTokens": 3861,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "KeyError|owner_id|73",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 926,
+        "deliveredSha256": "435296c093326143674afa4b02bdb07fc6b4ee4d1b0e3a8d44f94ad1f824d2bc",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L7",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L7.log",
+      "question": "Which region rejected deployment, what was its quota and what amount was requested?",
+      "expected": "eu-west-1|20|24",
+      "evidence": {
+        "L7.log:33": "denied: quota exceeded for region eu-west-1 (limit 20, requested 24)"
+      },
+      "rawSha256": "eeba2b8896f66effe82224e8ab7b1f8dcf485bb186a9dd9b41bd138bd9d94bf7",
+      "rawTokens": 3873,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "eu-west-1|20|24",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 936,
+        "deliveredSha256": "c2b25ed50e736fdc3c3325bd20e06ceeea03a7afbf3ac52224bae36b4479af66",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "L8",
+      "set": "original-control",
+      "tool": "bash",
+      "input": "cat $BENCH/L8.log",
+      "question": "어떤 테이블이 없으며 실패한 SELECT 문이 요청한 열 이름은 무엇인가?",
+      "expected": "invoices_v2|id",
+      "evidence": {
+        "L8.log:206": "relation \"invoices_v2\" does not exist at character 15",
+        "L8.log:207": "STATEMENT: SELECT id FROM invoices_v2 LIMIT 1"
+      },
+      "rawSha256": "330dec790ba2500615c3a5e3a81503de15503edc40342d3fc2f7165e4fca0de0",
+      "rawTokens": 3876,
+      "sourceMatchedPrior": true,
+      "firstArm": "after",
+      "after": {
+        "answer": "invoices_v2|id",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 952,
+        "deliveredSha256": "8e155c4a8ccd76c005dea02dc303ec964f6374a1097786d6af97a2d2bb33bf42",
+        "rankCalls": 1,
+        "rankFailures": 0
+      }
+    },
+    {
+      "id": "H1",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"SECONDS|QUEUE|time|server|return|self[.]|if |def |HTTP|waiting\" sunbeam_worker.py server.py preferred.py",
+      "question": "추론 워커의 큐 회수 기준(MiB)과 선호 서버가 정상일 때 다시 확인하기까지의 시간(초)을 답해라.",
+      "expected": "150|10",
+      "evidence": {
+        "sunbeam_worker.py:15": "QUEUE_RELEASE_BYTES: Final = 150 * 1024**2",
+        "preferred.py:11": "RECHECK_SECONDS = 10"
+      },
+      "rawSha256": "7542678653dff473db581992bcd7bf7736570a72da360ac66b8411d41c9f98b1",
+      "rawTokens": 4226,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "150|10",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 509,
+        "deliveredSha256": "a384fe19478edfce3bbb980f88a9ae930814e63e9ac6b3782020a9bfa7ebab1b",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "150|10",
+          "deliveredSha256": "a384fe19478edfce3bbb980f88a9ae930814e63e9ac6b3782020a9bfa7ebab1b",
+          "deliveredTokens": 509,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "150|10",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 493,
+        "deliveredSha256": "06faa00a74e9058d72fe16ead51a7537d1eeb9f2e689f4da3d51b5c4de5f626c",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "150|10",
+          "deliveredSha256": "06faa00a74e9058d72fe16ead51a7537d1eeb9f2e689f4da3d51b5c4de5f626c",
+          "deliveredTokens": 493,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H2",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"REQUESTS|timeout|header|status|model|request|answer|server|sleep|return|if |SETT\" cloud.py index.ts server.py",
+      "question": "Give the cloud client parallelism limit and the maximum simultaneous cloud requests accepted by the local HTTP server.",
+      "expected": "16|8",
+      "evidence": {
+        "cloud.py:11": "REQUESTS_AT_ONCE = 16",
+        "server.py:21": "CLOUD_REQUESTS = 8"
+      },
+      "rawSha256": "53678ee85d4e639f29fb6e57ba6ee840e2cdb83477c368fd6f5a60c2a311ef47",
+      "rawTokens": 5532,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "16|8",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 499,
+        "deliveredSha256": "651823fd0986cf62306d15a28810d50923b8eb53eeeb34bf5fe61ab5d315bc07",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "16|8",
+          "deliveredSha256": "651823fd0986cf62306d15a28810d50923b8eb53eeeb34bf5fe61ab5d315bc07",
+          "deliveredTokens": 499,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "16|8",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 502,
+        "deliveredSha256": "47a7168d85559068131cea7c2886fec4ed7b11b57cdc32841f8eaaa6beadc3e6",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "16|8",
+          "deliveredSha256": "47a7168d85559068131cea7c2886fec4ed7b11b57cdc32841f8eaaa6beadc3e6",
+          "deliveredTokens": 502,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H3",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"deadline|return|score|Final|yield|token|limit|self[.]|items|question|array\" server.py sunbeam_mlx.py ranking.py",
+      "question": "What is the per-field context character cap and the query token slice limit in the MLX scorer?",
+      "expected": "2000|2048",
+      "evidence": {
+        "ranking.py:17": "FIELD_CHARS: Final = 2000",
+        "sunbeam_mlx.py:277": "mx.array([self.prefix + self.encode_query(q)[-2048:]]) for q in prompts"
+      },
+      "rawSha256": "1fd473c1eb43b06f3be91a6a131b7a7d639cefd0e91ffc15a46b3ce8408a2912",
+      "rawTokens": 5948,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "2000|2048",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 509,
+        "deliveredSha256": "25672bed3a35f6d8eac6dc8ae6eed8125f79d453b114aae899dcbbfe0300d25e",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "2000|2048",
+          "deliveredSha256": "25672bed3a35f6d8eac6dc8ae6eed8125f79d453b114aae899dcbbfe0300d25e",
+          "deliveredTokens": 509,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "2000|?",
+        "correct": false,
+        "omitted": [
+          "sunbeam_mlx.py:277"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 537,
+        "deliveredSha256": "8c180b75f6d4dd08f193ee469696f5700ae28b8137d21211fd782344c0ef97b5",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "2000|?",
+          "deliveredSha256": "8c180b75f6d4dd08f193ee469696f5700ae28b8137d21211fd782344c0ef97b5",
+          "deliveredTokens": 537,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H4",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"url|return|error|SECONDS|FORWARDED|API|headers|model|const |if |self[.]\" preferred.py cloud.py index.ts",
+      "question": "선호 서버의 응답 제한 시간(초)과 OMP의 로컬 랭킹 활성화 설정 키를 답해라.",
+      "expected": "3.5|local-spotlight-ranking.enabled",
+      "evidence": {
+        "preferred.py:10": "ANSWER_SECONDS = 3.5",
+        "index.ts:31": "const SETTING = \"local-spotlight-ranking.enabled\";"
+      },
+      "rawSha256": "4317ed7425a47728308d6b06357b3dd770e7510e837bef1cbd8d015637cbe032",
+      "rawTokens": 4390,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "3.5|?",
+        "correct": false,
+        "omitted": [
+          "index.ts:31"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 557,
+        "deliveredSha256": "a171b36b432f932e6b76c09a3c2890541b3634f02b30d84f5aa71e5bb09702af",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "3.5|?",
+          "deliveredSha256": "a171b36b432f932e6b76c09a3c2890541b3634f02b30d84f5aa71e5bb09702af",
+          "deliveredTokens": 557,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "3.5|local-spotlight-ranking.enabled",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 755,
+        "deliveredSha256": "43277831cf1e298be4a260f134dee5735949aea134697a65d44b2ff7f079af10",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "3.5|local-spotlight-ranking.enabled",
+          "deliveredSha256": "43277831cf1e298be4a260f134dee5735949aea134697a65d44b2ff7f079af10",
+          "deliveredTokens": 755,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H5",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"self[.]|timeout|sleep|time|request|except|def |import|return|error\" sunbeam_worker.py preferred.py cloud.py",
+      "question": "How many seconds does the worker idle loop sleep each time and what HTTP status marks a bad provider key?",
+      "expected": "5|401",
+      "evidence": {
+        "sunbeam_worker.py:90": "time.sleep(5)",
+        "cloud.py:52": "raise CloudError(f\"the provider answered HTTP {error.code}\", bad_key=error.code == 401) from error"
+      },
+      "rawSha256": "29271bf6f14cd5b46ceeeac8301e6c03d230c8a89c54792885a3d4b5cccc95ac",
+      "rawTokens": 2232,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "5|401",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 522,
+        "deliveredSha256": "643f1f24b777dbc0588e59849577b54ec282abd6575c1c0e145aa21fee95251c",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "5|401",
+          "deliveredSha256": "643f1f24b777dbc0588e59849577b54ec282abd6575c1c0e145aa21fee95251c",
+          "deliveredTokens": 522,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "5|401",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 522,
+        "deliveredSha256": "643f1f24b777dbc0588e59849577b54ec282abd6575c1c0e145aa21fee95251c",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "5|401",
+          "deliveredSha256": "643f1f24b777dbc0588e59849577b54ec282abd6575c1c0e145aa21fee95251c",
+          "deliveredTokens": 522,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H6",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"return|await|answer|sleep|response|ready|time|slot|header|status|if |timeout\" index.ts server.py sunbeam_worker.py",
+      "question": "서버가 준비되었을 때 클라이언트가 기대하는 HTTP 상태 코드와 busy 응답의 Retry-After 초를 순서대로 답해라.",
+      "expected": "204|2",
+      "evidence": {
+        "index.ts:197": "return response.status === 204 ? \"ready\" : (await response.json()).error;",
+        "server.py:133": "return self.reply(503, {\"error\": \"busy\"}, {\"Retry-After\": \"2\"})"
+      },
+      "rawSha256": "3d97ec9ff94885e4bffb42435aa2e2ec8be2ac8178a3e17b89a30510779288c9",
+      "rawTokens": 4201,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "204|2",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 501,
+        "deliveredSha256": "292fbcfbbf666499f652c4c7dd489ddfcf65a3280f9faff084622a3c41797330",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "204|2",
+          "deliveredSha256": "292fbcfbbf666499f652c4c7dd489ddfcf65a3280f9faff084622a3c41797330",
+          "deliveredTokens": 501,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "204|2",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 501,
+        "deliveredSha256": "292fbcfbbf666499f652c4c7dd489ddfcf65a3280f9faff084622a3c41797330",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "204|2",
+          "deliveredSha256": "292fbcfbbf666499f652c4c7dd489ddfcf65a3280f9faff084622a3c41797330",
+          "deliveredTokens": 501,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H7",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"size|count|int|if |return|array|shape|dtype|input|token|encode\" sunbeam_mlx.py sunbeam_kv.py sunbeam_tokenizer.py",
+      "question": "For the KV compactor what last dimension is required, and what is the device-specific max_rows on Apple M5 Pro?",
+      "expected": "512|320",
+      "evidence": {
+        "sunbeam_kv.py:85": "if pair.ndim != 5 or pair.shape[-2] < 4096 or pair.shape[-1] != 512 or pair.dtype != mx.bfloat16:",
+        "sunbeam_mlx.py:188": "max_rows = 320 if mx.device_info()[\"device_name\"] == \"Apple M5 Pro\" else 64"
+      },
+      "rawSha256": "d5321219ff0cabc9858ffc2d7edf407dedaaa632c3d894876aaae3e38df52519",
+      "rawTokens": 6680,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "512|320",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 557,
+        "deliveredSha256": "595dbac3eb36bc49d8f454d3669fce47c087b4c327961d920660e4abce6be402",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "512|320",
+          "deliveredSha256": "595dbac3eb36bc49d8f454d3669fce47c087b4c327961d920660e4abce6be402",
+          "deliveredTokens": 557,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "512|320",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 557,
+        "deliveredSha256": "595dbac3eb36bc49d8f454d3669fce47c087b4c327961d920660e4abce6be402",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "512|320",
+          "deliveredSha256": "595dbac3eb36bc49d8f454d3669fce47c087b4c327961d920660e4abce6be402",
+          "deliveredTokens": 557,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "H8",
+      "set": "development",
+      "tool": "bash",
+      "input": "rg -n \"_FILE|MAX_|QUEUE|SECONDS|[.]score|items|time|deadline|return|if |self[.]\" ranking.py sunbeam_worker.py server.py",
+      "question": "파일 구간 수 상한, 워커 유휴 종료 시간(초), HTTP 요청 본문 상한(MiB)을 순서대로 답해라.",
+      "expected": "8|60|32",
+      "evidence": {
+        "ranking.py:23": "_MAX_FILES: Final = 8",
+        "sunbeam_worker.py:13": "IDLE_SECONDS: Final = 60",
+        "server.py:22": "MAX_BODY = 32 * 1024 * 1024"
+      },
+      "rawSha256": "a2e4aabd15be79f5844165d376261bbc3282d87e8c1e496a6f01f365ac3ad1bf",
+      "rawTokens": 3782,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "?|60|?",
+        "correct": false,
+        "omitted": [
+          "ranking.py:23",
+          "server.py:22"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 480,
+        "deliveredSha256": "7188adac2b611e643f9b1ca8386e0a06831288c566a05edd1b4556f7a97784c5",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|60|?",
+          "deliveredSha256": "7188adac2b611e643f9b1ca8386e0a06831288c566a05edd1b4556f7a97784c5",
+          "deliveredTokens": 480,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "?|60|32",
+        "correct": false,
+        "omitted": [
+          "ranking.py:23"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 519,
+        "deliveredSha256": "66c7a65d29ffe82353d6db7ff892c6d7845cce8a13256bb4d00c510249004368",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|60|32",
+          "deliveredSha256": "66c7a65d29ffe82353d6db7ff892c6d7845cce8a13256bb4d00c510249004368",
+          "deliveredTokens": 519,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V1",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"MODEL|model|DEFAULT|JINA|return|folder|load|URL|score|input|time|if | = \" eval_rerankers.py eval_chat.py model.py",
+      "question": "What is the Jina document count and the exact chat evaluation model ID?",
+      "expected": "64|subq-savant-1.4-free",
+      "evidence": {
+        "eval_rerankers.py:44": "JINA_DOCUMENTS = 64",
+        "eval_chat.py:33": "MODEL = \"subq-savant-1.4-free\""
+      },
+      "rawSha256": "534e74881c21075b808c7597cb33321a1838f0f1ca1b6d25cdbd1ec57a8e7919",
+      "rawTokens": 4126,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "64|subq-savant-1.4-free",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 641,
+        "deliveredSha256": "efb5784c472159a522ba19fd9f05447af6f08dc5f3122dac594f309ee1195cbc",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "64|subq-savant-1.4-free",
+          "deliveredSha256": "efb5784c472159a522ba19fd9f05447af6f08dc5f3122dac594f309ee1195cbc",
+          "deliveredTokens": 641,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "64|subq-savant-1.4-free",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 605,
+        "deliveredSha256": "11c5c7163e949e055a568e7311780184176612ba31f4f1160c9bcfcdad4c7119",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "64|subq-savant-1.4-free",
+          "deliveredSha256": "11c5c7163e949e055a568e7311780184176612ba31f4f1160c9bcfcdad4c7119",
+          "deliveredTokens": 605,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V2",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"URL|url|DEFAULT|request|answer|model|query|time|return|import|if | = \" model.py eval_chat.py eval_jev.py",
+      "question": "기본 로컬 모델 ID와 eval_chat.py의 HTTP 요청 제한 시간(초)을 답해라.",
+      "expected": "qwen3-1.7b|240",
+      "evidence": {
+        "model.py:20": "DEFAULT = \"qwen3-1.7b\"",
+        "eval_chat.py:49": "with urllib.request.urlopen(request, timeout=240) as response:"
+      },
+      "rawSha256": "78f8f597f6668e6983a204590ede1f79c1455f5dbef9715255fc46aee9ec471f",
+      "rawTokens": 3497,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "?|240",
+        "correct": false,
+        "omitted": [
+          "model.py:20"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 569,
+        "deliveredSha256": "adf878fecb42622d9d55a42d4bda411ad6c6628b7c4482d7f5c429707b61037a",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "?|240",
+          "deliveredSha256": "adf878fecb42622d9d55a42d4bda411ad6c6628b7c4482d7f5c429707b61037a",
+          "deliveredTokens": 569,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "qwen3-1.7b|240",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 553,
+        "deliveredSha256": "5f763634438d290cea3cfe6dee475094b52797c4b688080f60b10821b79aaad4",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "qwen3-1.7b|240",
+          "deliveredSha256": "5f763634438d290cea3cfe6dee475094b52797c4b688080f60b10821b79aaad4",
+          "deliveredTokens": 553,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V3",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"lines|window|WINDOW|model|limit|seed|random|return|time|if |for \" calibrate.py eval_rerankers.py eval_jev.py",
+      "question": "What is the calibration window in lines and the random seed in the JEV scoring function?",
+      "expected": "300|7",
+      "evidence": {
+        "calibrate.py:27": "WINDOW = 300",
+        "eval_jev.py:54": "rng = random.Random(7)"
+      },
+      "rawSha256": "57e95153700087934fec9c746d94b0b98983f10f6c68f1cb08af18fdca476155",
+      "rawTokens": 4768,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "300|7",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 553,
+        "deliveredSha256": "5573c34ec5ed7b257fa06d46a7bc107354440532c7043fc00b4ecaeb69ae7499",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "300|7",
+          "deliveredSha256": "5573c34ec5ed7b257fa06d46a7bc107354440532c7043fc00b4ecaeb69ae7499",
+          "deliveredTokens": 553,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "300|7",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 553,
+        "deliveredSha256": "5573c34ec5ed7b257fa06d46a7bc107354440532c7043fc00b4ecaeb69ae7499",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "300|7",
+          "deliveredSha256": "5573c34ec5ed7b257fa06d46a7bc107354440532c7043fc00b4ecaeb69ae7499",
+          "deliveredTokens": 553,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V4",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"LOCAL|request|timeout|self[.]|return|https|server|log|answer|def |if |port\" eval_chat.py preferred.py server.py",
+      "question": "채팅 평가가 로컬 채점에 사용하는 전체 URL과 선호 서버에서 HTTPS 포트가 생략될 때의 포트 번호는?",
+      "expected": "http://127.0.0.1:8791/v1/spotlight|443",
+      "evidence": {
+        "eval_chat.py:35": "LOCAL = \"http://127.0.0.1:8791/v1/spotlight\"",
+        "preferred.py:23": "self.port = parts.port or (443 if parts.scheme == \"https\" else default_port)"
+      },
+      "rawSha256": "b5657183be71f45376756f4e94dbd3b666f5c3f0876bfacdbd169bed6efe310b",
+      "rawTokens": 4364,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "http://127.0.0.1:8791/v1/spotlight|443",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 519,
+        "deliveredSha256": "669f990d55fa0ce0678c8d07ca462caa2138b48e68eedc990283660dafe86e3f",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "http://127.0.0.1:8791/v1/spotlight|443",
+          "deliveredSha256": "669f990d55fa0ce0678c8d07ca462caa2138b48e68eedc990283660dafe86e3f",
+          "deliveredTokens": 519,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "http://127.0.0.1:8791/v1/spotlight|443",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 519,
+        "deliveredSha256": "434a0c4c3aa57bc92187e8f65503467df4aae7dffdaa6fc4727ce884297b64d1",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "http://127.0.0.1:8791/v1/spotlight|443",
+          "deliveredSha256": "434a0c4c3aa57bc92187e8f65503467df4aae7dffdaa6fc4727ce884297b64d1",
+          "deliveredTokens": 519,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V5",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"scale|codes|quality|calibration|float|return|sum|maximum|scores|ops|if |mode|len\" sunbeam_pack.py head_selection.py ranking.py",
+      "question": "What is the upper quantization code in the packer and the AUC improvement threshold in head selection?",
+      "expected": "15|0.005",
+      "evidence": {
+        "sunbeam_pack.py:32": "codes = mx.clip(mx.round((values - bias) / scale), 0, 15)",
+        "head_selection.py:74": "if best is None or depth_best[\"calibration_auc\"] > best[\"calibration_auc\"] + 0.005:"
+      },
+      "rawSha256": "c9d402a9d69a8859756ec506cf195dfe494f490138c3c51a17d45405c0b791ef",
+      "rawTokens": 3330,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "15|0.005",
+        "correct": true,
+        "omitted": [
+          "sunbeam_pack.py:32"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 499,
+        "deliveredSha256": "0dd9a5cf1a6091ef79528e4a6515699264cb227305bc89354c6272a60624fe49",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "15|0.005",
+          "deliveredSha256": "0dd9a5cf1a6091ef79528e4a6515699264cb227305bc89354c6272a60624fe49",
+          "deliveredTokens": 499,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "15|0.005",
+        "correct": true,
+        "omitted": [
+          "sunbeam_pack.py:32"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 499,
+        "deliveredSha256": "0dd9a5cf1a6091ef79528e4a6515699264cb227305bc89354c6272a60624fe49",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "15|0.005",
+          "deliveredSha256": "0dd9a5cf1a6091ef79528e4a6515699264cb227305bc89354c6272a60624fe49",
+          "deliveredTokens": 499,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V6",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"timeout|time|request|url|model|return|if |for |line|score| = \" eval_jev.py eval_chat.py eval_rerankers.py",
+      "question": "JEV의 모델 목록 조회와 SWE 프루너 파일 다운로드의 타임아웃(초)을 순서대로 답해라.",
+      "expected": "30|60",
+      "evidence": {
+        "eval_jev.py:31": "with urllib.request.urlopen(request, timeout=30) as response:",
+        "eval_rerankers.py:51": "with urllib.request.urlopen(SWE_CODE + name, timeout=60) as response:"
+      },
+      "rawSha256": "31e455999b03aa20e75a71e7feacd0aa63e654d82ab1c1caf12d64672abc2bdf",
+      "rawTokens": 4752,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "30|60",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 622,
+        "deliveredSha256": "e4eb3b31f465aa5e81f007dd3060070bca8f5dfa1a55e8ad5d83003c27dd2ff2",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "30|60",
+          "deliveredSha256": "e4eb3b31f465aa5e81f007dd3060070bca8f5dfa1a55e8ad5d83003c27dd2ff2",
+          "deliveredTokens": 622,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "30|60",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 606,
+        "deliveredSha256": "6302d1c1b0b7fae255396ff05118727af7aaa1724352ca8ffc9c11996648a56a",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "30|60",
+          "deliveredSha256": "6302d1c1b0b7fae255396ff05118727af7aaa1724352ca8ffc9c11996648a56a",
+          "deliveredTokens": 606,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V7",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"shape|return|if |self[.]|uint|count|cache|MAX|size|layer|groups\" sunbeam_layers.py sunbeam_kv.py sunbeam_pack.py",
+      "question": "What is the maximum number of documents cached and the token boundary threshold above which the feed-forward layer splits the input?",
+      "expected": "8|128",
+      "evidence": {
+        "sunbeam_kv.py:11": "_MAX_DOCUMENTS: Final = 8",
+        "sunbeam_layers.py:113": "if boundary is not None and x.shape[1] > 128:"
+      },
+      "rawSha256": "f449919844486cf3b88a881d5487b8664ea8c400cc5975dbdc6addfe96098ab4",
+      "rawTokens": 7073,
+      "sourceMatchedPrior": null,
+      "firstArm": "before",
+      "before": {
+        "answer": "8|?",
+        "correct": false,
+        "omitted": [
+          "sunbeam_layers.py:113"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 546,
+        "deliveredSha256": "23c0b2d8b5ef922bd560670b4aa226fbdeb139063dac3fe100ab48c2333c2a40",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8|?",
+          "deliveredSha256": "23c0b2d8b5ef922bd560670b4aa226fbdeb139063dac3fe100ab48c2333c2a40",
+          "deliveredTokens": 546,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "8|?",
+        "correct": false,
+        "omitted": [
+          "sunbeam_layers.py:113"
+        ],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 548,
+        "deliveredSha256": "cb90d84b956a92f274eea6dc92c820107d3bfc15876c44d3155887ec7623f0af",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "8|?",
+          "deliveredSha256": "cb90d84b956a92f274eea6dc92c820107d3bfc15876c44d3155887ec7623f0af",
+          "deliveredTokens": 548,
+          "rankFailures": 0
+        }
+      }
+    },
+    {
+      "id": "V8",
+      "set": "validation",
+      "tool": "bash",
+      "input": "rg -n \"MINICPM|model|return|SECONDS|if |self[.]|URL|const |timeout|import|header|FORWARDED\" model.py index.ts preferred.py",
+      "question": "MiniCPM의 저장소 ID와 원격 전달 루프를 방지하는 헤더 이름을 답해라.",
+      "expected": "openbmb/MiniCPM5-1B-Base|X-Local-Spotlight-Forwarded",
+      "evidence": {
+        "model.py:21": "MINICPM = \"openbmb/MiniCPM5-1B-Base\"",
+        "preferred.py:13": "FORWARDED = \"X-Local-Spotlight-Forwarded\""
+      },
+      "rawSha256": "1b344c7ae3ef1792b4dd031a47100d1d5b9727077324420d579316d4a60b3df0",
+      "rawTokens": 4616,
+      "sourceMatchedPrior": null,
+      "firstArm": "after",
+      "before": {
+        "answer": "openbmb/MiniCPM5-1B-Base|X-Local-Spotlight-Forwarded",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 551,
+        "deliveredSha256": "49e7ff87a94f60c664a702b9a5f02e4f456d49a528a7abde7ed6e11499fd0b6c",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "openbmb/MiniCPM5-1B-Base|X-Local-Spotlight-Forwarded",
+          "deliveredSha256": "49e7ff87a94f60c664a702b9a5f02e4f456d49a528a7abde7ed6e11499fd0b6c",
+          "deliveredTokens": 551,
+          "rankFailures": 0
+        }
+      },
+      "after": {
+        "answer": "openbmb/MiniCPM5-1B-Base|X-Local-Spotlight-Forwarded",
+        "correct": true,
+        "omitted": [],
+        "missingBeforeShaping": [],
+        "deliveredTokens": 553,
+        "deliveredSha256": "bc8214bade803001915d96bac07f91cbe35c56e9726c04ee4b73538d09334e79",
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "repeat": {
+          "answer": "openbmb/MiniCPM5-1B-Base|X-Local-Spotlight-Forwarded",
+          "deliveredSha256": "bc8214bade803001915d96bac07f91cbe35c56e9726c04ee4b73538d09334e79",
+          "deliveredTokens": 553,
+          "rankFailures": 0
+        }
+      }
+    }
+  ]
+}

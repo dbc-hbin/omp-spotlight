@@ -15,6 +15,7 @@ from typing import Final
 import mlx.core as mx
 import mlx.nn as nn
 
+from model import EFFORTS
 from ranking import FASTER_PACE, WINDOW_TOKENS
 from sunbeam_kv import DocumentCache, join_kv
 from sunbeam_layers import Projections, TinyConfig, TinyModel
@@ -114,7 +115,7 @@ class SunbeamScorer:
     def __init__(self, folder: Path, choice: str) -> None:
         """Load the pinned Gemma 4 backbone and its effort-specific FP32 head."""
         cfg = json.loads((folder / "sunbeam_config.json").read_text())
-        levels = dict(zip(("low", "medium", "high"), cfg["exit_depths"], strict=True))
+        levels = dict(zip(EFFORTS, cfg["exit_depths"], strict=True))
         self.depth = levels[choice.removeprefix("mlx-sunbeam-").removesuffix("-8bit").removesuffix("-4bit")]
         self.group_size = 32 if choice.endswith("-4bit") else None
         self._documents = DocumentCache()
@@ -236,31 +237,28 @@ class SunbeamScorer:
         return self._encode(query + _SUFFIX)
 
     def _windows(self, items: list[str], question: str | None):
-        digest = None
-        prompt = None
-        if self.group_size is not None:
-            digest = document_key(items)
-            document = self._documents.get(digest)
-            if document is not None:
-                yield len(items), document.layout.doc_len - 1, document, None
-                return
-            encoded, prompt = self.tokenizer.encode_request(_chunks(items), self.bos, _PREFIX, question)
-            if isinstance(encoded, tuple):
-                from sunbeam_tokenizer_metal import packed_windows
+        if self.group_size is None:
+            for end, size, rows in token_windows(self.encode_lines(items), WINDOW_TOKENS):
+                yield end, size, LineLayout.from_rows(rows, self.bos), None
+            return
 
-                for end, inputs in packed_windows(*encoded, WINDOW_TOKENS):
-                    key = digest if inputs[1].ends.size == len(items) else None
-                    yield end, inputs[1].doc_len - 1, self._prepare(inputs, key), prompt
-                return
+        digest = document_key(items)
+        document = self._documents.get(digest)
+        if document is not None:
+            yield len(items), document.layout.doc_len - 1, document, None
+            return
+
+        encoded, prompt = self.tokenizer.encode_request(_chunks(items), self.bos, _PREFIX, question)
+        if isinstance(encoded, tuple):
+            from sunbeam_tokenizer_metal import packed_windows
+
+            windows = packed_windows(*encoded, WINDOW_TOKENS)
         else:
-            encoded = self.encode_lines(items)
-        for end, size, rows in token_windows(encoded, WINDOW_TOKENS):
-            inputs = LineLayout.from_rows(rows, self.bos)
-            if self.group_size is not None:
-                key = digest if len(rows) == len(items) else None
-                yield end, size, self._prepare(inputs, key), prompt
-            else:
-                yield end, size, inputs, None
+            windows = ((end, LineLayout.from_rows(rows, self.bos)) for end, _, rows in token_windows(encoded, WINDOW_TOKENS))
+        for end, inputs in windows:
+            layout = inputs[1]
+            key = digest if layout.ends.size == len(items) else None
+            yield end, layout.doc_len - 1, self._prepare(inputs, key), prompt
 
     def score(self, items: list[str], probes: list[str], context: str = "", deadline: float | None = None
               ) -> tuple[list[list[float]], int]:

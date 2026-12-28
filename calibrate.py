@@ -1,11 +1,6 @@
-"""Pick retrieval heads on labelled tool output, then compare with baselines on held-out output.
+"""Compare 4-bit Sunbeam with baselines on held-out Python source and logs."""
 
-usage: calibrate.py [1.7B|granite-1B|3.5-0.8B|3.5-2B|granite-350M|0.6B|coder-1.5B|coder-0.5B]    (the first three rewrite the heads the server uses)
-       calibrate.py mlx-qwen3-1.7b|mlx-minicpm5-1b-8bit   (use saved heads; append --heads-only to recalibrate)
-       calibrate.py mlx-sunbeam-{low,medium,high}[-8bit|-4bit]  (use released heads and query template)
-       calibrate.py mlx-sunbeam-adaptive-4bit  (adaptive scorer on the Python/log benchmark)
-"""
-
+import argparse
 import ast
 import json
 import math
@@ -17,8 +12,7 @@ import sys
 import sysconfig
 import time
 
-from head_selection import calibrate
-from model import ADAPTIVE, MODELS, fetch, sunbeam_scorer
+from model import DEFAULT, MODELS, REVISION, SUNBEAM, fetch
 from ranking import PROBE
 
 STDLIB = pathlib.Path(sysconfig.get_paths()["stdlib"])
@@ -26,16 +20,6 @@ CALIBRATION_MODULES = "argparse ast calendar cgi configparser copy csv datetime 
 HELDOUT_MODULES = "platform plistlib poplib pprint pydoc random sched shutil smtplib socket statistics string subprocess tarfile telnetlib tempfile textwrap threading trace turtle uuid zipfile".split()
 WINDOW = 300
 RESULTS = pathlib.Path(__file__).parent / "bench" / "results"
-SIZES = {
-    "granite-1B": MODELS["granite-4.0-1b"],
-    "3.5-0.8B": MODELS["qwen3.5-0.8b"],
-    "3.5-2B": ("Qwen/Qwen3.5-2B-Base", "b1485b2fa6dfa1287294f269f5fb618e03d52d7c", RESULTS / "heads-3.5-2B.json"),
-    "1.7B": MODELS["qwen3-1.7b"],
-    "0.6B": ("Qwen/Qwen3-0.6B-Base", "da87bfb608c14b7cf20ba1ce41287e8de496c0cd", RESULTS / "heads-0.6B.json"),
-    "coder-1.5B": ("Qwen/Qwen2.5-Coder-1.5B", "df3ce67c0e24480f20468b6ef2894622d69eb73b", RESULTS / "heads-coder-1.5B.json"),
-    "coder-0.5B": ("Qwen/Qwen2.5-Coder-0.5B", "8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301", RESULTS / "heads-coder-0.5B.json"),
-    "granite-350M": ("ibm-granite/granite-4.0-350m-base", "a50b46cef21c8a86b15f0496cb794487a78a910b", RESULTS / "heads-granite-350M.json"),
-}
 
 CALIBRATION_FAILURES = [
     ("Why did the test run fail?", ["    def test_total(self):", ">       assert cart.total() == 30", "E       assert 27 == 30", "tests/test_cart.py:41: AssertionError"]),
@@ -168,63 +152,32 @@ def saved_at_90(groups):
     return 0
 
 
-def main():
-    size = sys.argv[1] if len(sys.argv) > 1 else "1.7B"
-    mlx = size.startswith("mlx-")
-    sunbeam = size.startswith("mlx-sunbeam-")
-    four_bit = sunbeam and size.endswith("-4bit")
-    if sunbeam and sys.argv[2:]:
-        sys.exit("Sunbeam does not support local head calibration")
-    model, revision, heads_file = (MODELS if mlx else SIZES)[size]
-    folder = fetch(model, revision)
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", choices=MODELS, nargs="?", default=DEFAULT, help=f"default: {DEFAULT}")
+    choice = parser.parse_args().model
+
+    import mlx.core as mx
+    from sunbeam_mlx import SunbeamScorer, configure_runtime
+
+    configure_runtime(four_bit=True)
+    scorer = SunbeamScorer(fetch(), choice)
+    gpu = mx.device_info()["device_name"]
+    # Generate both splits in order to preserve the seeded held-out data.
     rng = random.Random(7)
     calibration = samples(CALIBRATION_MODULES, CALIBRATION_FAILURES, rng)
-    if mlx:
-        import mlx.core as mx
-
-        if sunbeam:
-            from sunbeam_mlx import configure_runtime
-
-            configure_runtime(four_bit=four_bit)
-            scorer = sunbeam_scorer(folder, size)
-        else:
-            from mlx_scorer import MLXScorer
-
-            if sys.argv[2:] == ["--heads-only"]:
-                calibrate(calibration, MLXScorer(folder), heads_file, mlx=True)
-                return
-            scorer = MLXScorer(folder, heads_file)
-        stats, gpu = mx, mx.device_info()["device_name"]
-    else:
-        import torch
-        from scorer import Scorer
-
-        calibrate(calibration, Scorer(folder), heads_file)
-        torch.cuda.empty_cache()
-        scorer = Scorer(folder, heads_file)
-        stats, gpu = torch.cuda, torch.cuda.get_device_name()
     heldout = samples(HELDOUT_MODULES, HELDOUT_FAILURES, rng)
     # A held-out document must never hit a prefix left by the warmup.
-    scorer.score(calibration[0][1] if four_bit else heldout[0][1], [PROBE])
-    if mlx:
-        stats.reset_peak_memory()
-    else:
-        stats.reset_peak_memory_stats()
+    scorer.score(calibration[0][1], [PROBE])
+    mx.reset_peak_memory()
     results, times, sizes, needed = {}, [], [], {}
-    adaptive = size == ADAPTIVE
-    routes = []
     sample_recalls = []
     for group, lines, question, gold in heldout:
-        if adaptive:
-            hits = scorer.student_hits
-        stats.synchronize()
+        mx.synchronize()
         began = time.perf_counter()
-        # Sunbeam wraps the question in its own trained query template.
-        (scores,), tokens = scorer.score(lines, [question if sunbeam else PROBE.replace("{intent}", question)])
-        stats.synchronize()
+        (scores,), tokens = scorer.score(lines, [question])
+        mx.synchronize()
         times.append((time.perf_counter() - began) * 1000)
-        if adaptive:
-            routes.append("student" if scorer.student_hits > hits else "medium")
         if len(scores) != len(lines) or not all(0 <= score <= 1 for score in scores) or max(scores) == 0:
             sys.exit(f"invalid scores for sample {len(times)}")
         sizes.append(tokens)
@@ -239,40 +192,29 @@ def main():
             results.setdefault((group, name), []).append((auc(values, gold), recall_at_25))
             if name == "attention":
                 sample_recalls.append(recall_at_25)
-    if adaptive:
-        print(f"\nheld-out: {len(heldout)} samples; student: {routes.count('student')}; Medium: {routes.count('medium')}")
-    else:
-        print(f"\nheld-out: {len(heldout)} samples; layers run: {len(scorer.model.layers)}")
+    print(f"\nheld-out: {len(heldout)} samples; layers run: {len(scorer.model.layers)}")
     summary = {}
     for (group, name), rows in sorted(results.items()):
         aucs, recalls = zip(*rows)
         summary[f"{group} {name}"] = {"samples": len(rows), "auc": round(statistics.mean(aucs), 3), "recall_at_25": round(statistics.mean(recalls), 3)}
         print(f"{group:5} {name:10} n={len(rows):3} AUC {statistics.mean(aucs):.3f}  recall@25% {statistics.mean(recalls):.3f}")
     print(f"latency ms: median {statistics.median(times):.0f}, max {max(times):.0f}; tokens: median {statistics.median(sizes):.0f}, max {max(sizes)}")
-    peak = (stats.get_peak_memory() if mlx else stats.max_memory_allocated()) / 1e9
+    peak = mx.get_peak_memory() / 1e9
     print(f"peak VRAM {peak:.2f} GB")
-    digits = 2 if four_bit else None
-    facts = {"model": model, "revision": revision, "gpu": gpu,
-             "median_ms": round(statistics.median(times), digits), "max_ms": round(max(times), digits),
-             "peak_gpu_gb": round(peak, 2), "text_saved_at_90": saved_at_90(needed.values())}
-    if mlx:
-        facts.update(mlx=mx.__version__, python=sys.version.split()[0], layers=len(scorer.model.layers),
-                     heads=f"L{scorer.depth}" if sunbeam else json.loads(heads_file.read_text()),
-                     times_ms=[round(t, 2) for t in times], tokens=sizes)
-        if sunbeam:
-            precision = "affine-8bit-g64" if size.endswith("-8bit") else "bf16"
-            if four_bit:
-                precision = f"affine-4bit-g{scorer.group_size}-fit4"
-            if adaptive:
-                facts.update(routes=routes, heads="student or L15", student_precision="affine-4bit-g8-lex12")
-            memory = {"mlx_active_bytes": mx.get_active_memory(), "mlx_cache_bytes": mx.get_cache_memory(),
-                      "mlx_peak_bytes": mx.get_peak_memory()}
-            facts.update(choice=size, precision=precision, recall_at_25_per_sample=sample_recalls,
-                         memory={f"after_{len(heldout)}": memory},
-                         readout="fp32", seed=7, p95_ms=round(sorted(times)[math.ceil(len(times) * .95) - 1], 2),
-                         over_5s=sum(t > 5000 for t in times))
-    suffix = "-optimized" if four_bit else ""
-    (RESULTS / f"model-{size}{suffix}.json").write_text(json.dumps({**facts, "results": summary}, indent=1))
+    memory = {"mlx_active_bytes": mx.get_active_memory(), "mlx_cache_bytes": mx.get_cache_memory(),
+              "mlx_peak_bytes": mx.get_peak_memory()}
+    facts = {
+        "model": SUNBEAM, "revision": REVISION, "gpu": gpu,
+        "median_ms": round(statistics.median(times), 2), "max_ms": round(max(times), 2),
+        "peak_gpu_gb": round(peak, 2), "text_saved_at_90": saved_at_90(needed.values()),
+        "mlx": mx.__version__, "python": sys.version.split()[0], "layers": len(scorer.model.layers),
+        "heads": f"L{scorer.depth}", "times_ms": [round(t, 2) for t in times], "tokens": sizes,
+        "choice": choice, "precision": f"affine-4bit-g{scorer.group_size}-fit4",
+        "recall_at_25_per_sample": sample_recalls, "memory": {f"after_{len(heldout)}": memory},
+        "readout": "fp32", "seed": 7, "p95_ms": round(sorted(times)[math.ceil(len(times) * .95) - 1], 2),
+        "over_5s": sum(t > 5000 for t in times), "results": summary,
+    }
+    (RESULTS / f"model-{choice}-optimized.json").write_text(json.dumps(facts, indent=1))
 
 
 if __name__ == "__main__":

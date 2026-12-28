@@ -187,19 +187,15 @@ class CompactTokenizer:
     def encode_batch(self, texts: list[str]) -> list[list[int]]:
         return self._encode(texts, None)
 
-    def encode_window(self, texts: list[str], bos: int, limit: int | None):
-        """Leave the limit unset when the caller can slice multiple device windows."""
-        return self._encode(texts, (bos, limit))
-
     def encode_request(self, texts: list[str], bos: int, prefix: str, question: str | None):
         """Separate BPE segments share one dispatch, never the document's attention or line counts."""
         if (question is None or len(texts) + 2 > _MAX_GPU_SEGMENTS
                 or len(question) > 2048 or len(question.encode()) > 2048):
-            return self.encode_window(texts, bos, None), None
+            return self._encode(texts, bos), None
         import mlx.core as mx
         from sunbeam_readout import LineLayout
 
-        encoded = self.encode_window(texts + [prefix, question], bos, None)
+        encoded = self._encode(texts + [prefix, question], bos)
         if isinstance(encoded, list):
             return encoded[:-2], mx.array([encoded[-2] + encoded[-1][-2048:]])
         ids, layout = encoded
@@ -208,14 +204,14 @@ class CompactTokenizer:
         doc = LineLayout(n, layout.counts[:-2], layout.ends[:-2])
         return (ids[:, :n], doc), ids[:, n:]
 
-    def _encode(self, texts: list[str], window: tuple[int, int | None] | None):
+    def _encode(self, texts: list[str], bos: int | None):
         # Amortize dispatch across a document, never a query. Bound both the
         # upload and the sparse (one uint per byte) output before allocating.
         if not 1 < len(texts) <= _MAX_GPU_SEGMENTS or not 1024 <= (size := sum(map(len, texts))) <= 262144:
             return self._encode_cpu(texts)
         # Small batches pay off only with device compaction. Repeated lines
         # benefit more from the CPU's batch-local piece cache.
-        if size < 4096 and (window is None or len(set(texts)) < 16):
+        if size < 4096 and (bos is None or len(set(texts)) < 16):
             return self._encode_cpu(texts)
         try:
             import mlx.core as mx
@@ -244,7 +240,7 @@ class CompactTokenizer:
         if whole:
             lines = [text.encode() for text in texts]
             if sum(map(len, lines)) <= 262144:
-                out = self._metal.encode_utf8(lines, self._chars)
+                out = self._metal.encode_utf8(lines)
                 if out is not None:
                     skip.clear()
         if out is None:
@@ -252,14 +248,13 @@ class CompactTokenizer:
                 return self._encode_cpu(texts)
             lines = texts if not skip else ["" if i in skip else x for i, x in enumerate(texts)]
             out = self._metal.encode(lines)
-        if window is not None and not skip:
-            packed = self._metal.compact(out, lines, *window)
-            # With no window cap, only an oversized ASCII piece can fail compaction.
+        if bos is not None and not skip:
+            packed = self._metal.compact(out, lines, bos)
             # On large batches, whole-line BPE costs less than reading every row back.
-            if packed is None and window[1] is None and size >= 65536:
-                retry = self._metal.encode_utf8(lines, self._chars)
+            if packed is None and size >= 65536:
+                retry = self._metal.encode_utf8(lines)
                 if retry is not None:
-                    packed = self._metal.compact(retry, lines, *window)
+                    packed = self._metal.compact(retry, lines, bos)
             if packed is not None:
                 return packed
         rows, overflow = self._metal.rows(out)

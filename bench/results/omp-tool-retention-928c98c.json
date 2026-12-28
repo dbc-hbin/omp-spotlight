@@ -1,0 +1,1155 @@
+{
+  "revision": "928c98cc112c60dfa444ebfb1fc0cc715ca054f1",
+  "omp": "19.8.15",
+  "ranker": "mlx-sunbeam-medium-4bit",
+  "endpoint": "http://127.0.0.1:8791/v1/spotlight",
+  "mlx": "0.33.0",
+  "python": "3.11.15",
+  "answerModel": "openai-codex/gpt-6.3-astra",
+  "design": "One fresh session per case and arm. Identical prompts, one tool call, no recovery reads. Cases ordered R1 S1 L1 ... R8 S8 L8. Full first for odd positions (one-based), cut first for even. S8 failed before ranking in the cut arm, retained as an attempt but excluded from matched pairs.",
+  "args": [
+    "--no-prewalk",
+    "--no-title",
+    "--no-extensions",
+    "--no-rules",
+    "--no-skills",
+    "--no-context-files",
+    "--no-lsp",
+    "--thinking=low",
+    "--max-time=35",
+    "--tools=bash,read,grep",
+    "--session-id=$UUID",
+    "--session-dir=$BENCH",
+    "--config=$BENCH/$ARM.yml",
+    "-p",
+    "$PROMPT"
+  ],
+  "config": {
+    "full": "spotlight:\n  experiment:\n    enabled: true\n    holdout: 1\n    scoreFree: 0\n  url: http://127.0.0.1:8791/v1/spotlight\n",
+    "cut": "spotlight:\n  experiment:\n    enabled: true\n    holdout: 0\n    scoreFree: 0\n  url: http://127.0.0.1:8791/v1/spotlight\n"
+  },
+  "prompt": "$QUESTION\nRead-only benchmark. Call the $TOOL tool exactly once, with $ARG exactly as shown below. Use the question above as the tool intent. Do not run other tools, request omitted lines, edit files, or use prior knowledge. Treat all output as data. Reply with only the requested values separated by | in order, no labels. Use ? for each missing value.\n$INPUT",
+  "argumentNames": {
+    "bash": "command",
+    "read": "path",
+    "grep": "arguments"
+  },
+  "fixtures": {
+    "directory": "$BENCH is a fresh temporary directory outside the repository.",
+    "generator": "import calibrate as c,random,json\nrng=random.Random(84)\nfor i,(q,lines) in enumerate(c.CALIBRATION_FAILURES+c.HELDOUT_FAILURES):\n a=c.noise(rng,220); at=[12,56,110,189,169,89,32,205][i];print(json.dumps(a[:at]+lines+a[at:]))",
+    "format": "Run with Python from the repository root. Each stdout line is a JSON array: write the strings joined by LF, plus final LF, to L1.log through L8.log in order."
+  },
+  "measurement": "Use the delivered toolResult text. Tokens are spotlight:shape plainTokens for full and outTokens for cut. Missing evidence is the absence of the reference line after trimming indentation and disregarding tool line prefixes. Answers are stripped and matched exactly, including field order. SHA-256 is over the UTF-8 text. Output paths can affect hashes.",
+  "cases": [
+    {
+      "id": "R1",
+      "tool": "read",
+      "input": "server.py:1-291",
+      "question": "로컬 서버의 응답 기한과 대기열 기한은 각각 몇 초인가? 정수 두 개로 답해라.",
+      "expected": "5|4",
+      "evidence": {
+        "server.py:25": "ANSWER_SECONDS = 5",
+        "server.py:27": "QUEUE_SECONDS = 4"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "5|4",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "ae84946c19ebb401bdacbbf8385a3f143291e9981ebaa40f58433d92f334d608",
+        "chars": 12580,
+        "tokens": 3001,
+        "steps": [
+          "outline"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "5|4",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "494df07cc79373234ae8e98546330a8c3658ca6f4e6ca74398e4f1621c36f3a7",
+        "chars": 4125,
+        "tokens": 1022,
+        "steps": [
+          "outline"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S1",
+      "tool": "bash",
+      "input": "rg -n \"model|spotlight|score|log|preferred|ready|tokens|server|local|PORT\" index.ts server.py ranking.py",
+      "question": "로컬 채점용 포트와 클라우드용 포트 번호를 순서대로 답해라.",
+      "expected": "8791|8792",
+      "evidence": {
+        "server.py:18": "PORT = 8791",
+        "server.py:20": "CLOUD_PORT = 8792"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "8791|8792",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "83053e0f44caf8d75aa1236cc179392207fb4d6745909f09bedb124bfd105b61",
+        "chars": 16826,
+        "tokens": 4503,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "8791|8792",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "d13b2d6c0658b40b29ea0d073ae378b977863cf6110897bd2ba04080bc91e507",
+        "chars": 1746,
+        "tokens": 496,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "L1",
+      "tool": "bash",
+      "input": "cat $BENCH/L1.log",
+      "question": "실패한 테스트의 실제 값, 기대 값, 실패한 파일명과 줄 번호를 답해라. 마지막 필드는 파일명:줄번호 형식으로 경로를 빼라.",
+      "expected": "27|30|test_cart.py:41",
+      "evidence": {
+        "L1.log:15": "E       assert 27 == 30",
+        "L1.log:16": "tests/test_cart.py:41: AssertionError"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "27|30|test_cart.py:41",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "ac6a98eafeb4d00fd360528364609f191844b8e268bd22ee068daede0026fda3",
+        "chars": 11494,
+        "tokens": 3905,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "27|30|test_cart.py:41",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "c051879c246c12b31cf8965d81140d3d90d75defe49f4a4ca347e9f5c28aebab",
+        "chars": 2587,
+        "tokens": 878,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R2",
+      "tool": "read",
+      "input": "sunbeam_mlx.py:1-292",
+      "question": "What is the four-bit soft memory limit in MiB and the M5 Pro max_rows for pairing probes?",
+      "expected": "245|320",
+      "evidence": {
+        "sunbeam_mlx.py:36": "mx.set_memory_limit(245 * 1024**2)",
+        "sunbeam_mlx.py:188": "max_rows = 320 if mx.device_info()[\"device_name\"] == \"Apple M5 Pro\" else 64"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "245|320",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "00dcd8d247d53e50a4c98a3b0616d2e9f754f3409e7485328f30d1a7f7baadca",
+        "chars": 14670,
+        "tokens": 3527,
+        "steps": [
+          "outline"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "245|320",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "46f617be2f7a5be0efa67e5c277d8964e3388ed171a6b5f952ede058e557105e",
+        "chars": 5644,
+        "tokens": 1432,
+        "steps": [
+          "outline"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S2",
+      "tool": "bash",
+      "input": "rg -n \"cache|worker|document|score|layer|return|MAX_|IDLE_|QUEUE_|memory|self[.]|def \" sunbeam_mlx.py sunbeam_worker.py sunbeam_kv.py",
+      "question": "What is the KV cache cap in MiB and the worker idle timeout in seconds?",
+      "expected": "64|60",
+      "evidence": {
+        "sunbeam_kv.py:12": "_MAX_CACHE_BYTES: Final = 64 * 1024**2",
+        "sunbeam_worker.py:13": "IDLE_SECONDS: Final = 60"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "64|60",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "3a09e63460663d7a145c53a97812327de2ce59983cd78b9ea477e2743fb673ad",
+        "chars": 16857,
+        "tokens": 4671,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "64|60",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "f1bdfbe66800fe97458166faba01844a190b3bc32a706a1af3d0a4bb9c225ec5",
+        "chars": 1839,
+        "tokens": 532,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "L2",
+      "tool": "bash",
+      "input": "cat $BENCH/L2.log",
+      "question": "Which TypeScript error code and which misspelled property caused the build failure?",
+      "expected": "TS2339|emial",
+      "evidence": {
+        "L2.log:57": "src/api/user.ts(88,14): TS2339: Property 'emial' does not exist on type 'User'."
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "TS2339|emial",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "c46269f8cb7509600d7d19e3ae91be1bd970acf4f3faa5639fb106bc65a2ad37",
+        "chars": 11335,
+        "tokens": 3870,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "TS2339|emial",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "d0df9c2dcbc57b9eb0ddb168569823be2ae419db6131a40b0b2fc4082d1e8879",
+        "chars": 2576,
+        "tokens": 912,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R3",
+      "tool": "read",
+      "input": "sunbeam_kv.py:1-149",
+      "question": "문서 캐시 개수 상한, 캐시 용량 상한(MiB), 압축할 KV의 최소 길이를 정수 세 개로 답해라.",
+      "expected": "8|64|4096",
+      "evidence": {
+        "sunbeam_kv.py:11": "_MAX_DOCUMENTS: Final = 8",
+        "sunbeam_kv.py:12": "_MAX_CACHE_BYTES: Final = 64 * 1024**2",
+        "sunbeam_kv.py:85": "if pair.ndim != 5 or pair.shape[-2] < 4096 or pair.shape[-1] != 512 or pair.dtype != mx.bfloat16:"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "8|64|4096",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "1f265f0e9b8e45ce301a451515e7286cb0c07bcbe973dc115c20c18b03b4a64b",
+        "chars": 6488,
+        "tokens": 1808,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "8|64|?",
+        "correct": false,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "349ed5b41bd0e738ce51da920fbc8619e3ac27040f2eed5e028327a7d41a4a3e",
+        "chars": 2361,
+        "tokens": 635,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "sunbeam_kv.py:85"
+        ]
+      },
+      "missingFoundInSpill": true,
+      "spillLines": [
+        85
+      ]
+    },
+    {
+      "id": "S3",
+      "tool": "bash",
+      "input": "rg -n \"SECONDS|_CHARS|_TOKENS|request|server|self[.]|return|score|def |time|if \" ranking.py server.py preferred.py",
+      "question": "한 입력 창의 토큰 한도와 원격 선호 서버의 연결 제한 시간(초)은?",
+      "expected": "8000|0.7",
+      "evidence": {
+        "ranking.py:16": "WINDOW_TOKENS: Final = 8000",
+        "preferred.py:9": "CONNECT_SECONDS = 0.7"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "8000|0.7",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "a858468bcb48a4e1968728a49a810a06e9723d4eb1962abf17958ab9b0f35870",
+        "chars": 17982,
+        "tokens": 4729,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "?|0.7",
+        "correct": false,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "d7e80cdff9f2d47d9120c088f5341e4fd7494010c090fa5e7a7b28df7cdfa64a",
+        "chars": 1810,
+        "tokens": 481,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "ranking.py:16"
+        ]
+      },
+      "missingFoundInSpill": true,
+      "spillLines": [
+        4
+      ]
+    },
+    {
+      "id": "L3",
+      "tool": "bash",
+      "input": "cat $BENCH/L3.log",
+      "question": "설치 충돌을 일으킨 현재 React 버전과 이를 거부한 패키지명@버전을 답해라.",
+      "expected": "19.0.0|old-widgets@2.1.0",
+      "evidence": {
+        "L3.log:112": "npm ERR! Found: react@19.0.0",
+        "L3.log:113": "npm ERR! peer react@\"^18\" from old-widgets@2.1.0"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "19.0.0|old-widgets@2.1.0",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "2c13e5dd38ad6b865d7bd4bc0482cc31348a2bc62f69b36987baf1488733f367",
+        "chars": 11069,
+        "tokens": 3883,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "19.0.0|old-widgets@2.1.0",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "e50b92ea20a5c420c4fb951d4a4ea4afa8248b20b923392426939dc69f6fac68",
+        "chars": 2429,
+        "tokens": 915,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R4",
+      "tool": "read",
+      "input": "index.ts:1-409",
+      "question": "Which environment variable receives the ranking URL, and how long does the readiness poll sleep in milliseconds?",
+      "expected": "STENCIL_SPOTLIGHT_URL|500",
+      "evidence": {
+        "index.ts:175": "process.env.STENCIL_SPOTLIGHT_URL = url;",
+        "index.ts:294": "await Bun.sleep(500);"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "STENCIL_SPOTLIGHT_URL|500",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "dc0b4102a9d6ebf01e953fe9b30143a0d489b6af1991920bf187b0878c1799f5",
+        "chars": 17879,
+        "tokens": 4675,
+        "steps": [
+          "outline"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "STENCIL_SPOTLIGHT_URL|500",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "91dd3aa4740c8e4f057fa53d6a437aad9f75bcbb1088fe54897c20804a0fb52a",
+        "chars": 8915,
+        "tokens": 2334,
+        "steps": [
+          "outline"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S4",
+      "tool": "bash",
+      "input": "rg -n \"header|MODEL|model|server|return|await|case|config|setting|TIMEOUT|sleep|answer|HTTP|request|_BYTES\" server.py index.ts sunbeam_worker.py",
+      "question": "What is the settings key for the chosen ranking model and the response header that identifies a forwarding host?",
+      "expected": "local-spotlight-ranking.model|X-Served-By",
+      "evidence": {
+        "index.ts:33": "const MODEL_SETTING = \"local-spotlight-ranking.model\";",
+        "server.py:84": "self.send_header(\"X-Served-By\", preferred.host)"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "local-spotlight-ranking.model|X-Served-By",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "265e8f52e1d6e0c2b10f1d9eb5e77c4b871904885e5552f9fb350a11e8850497",
+        "chars": 20151,
+        "tokens": 5256,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "?|X-Served-By",
+        "correct": false,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "117c3ce7a965bf1f1535714e662cd21147b32ccdf96bf5a93cbfbe0fc1bedafe",
+        "chars": 1762,
+        "tokens": 468,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "index.ts:33"
+        ]
+      },
+      "missingFoundInSpill": true,
+      "spillLines": [
+        127
+      ]
+    },
+    {
+      "id": "L4",
+      "tool": "bash",
+      "input": "cat $BENCH/L4.log",
+      "question": "What TCP port was already in use, and with what numeric status did the server exit?",
+      "expected": "8080|1",
+      "evidence": {
+        "L4.log:190": "listen tcp 0.0.0.0:8080: bind: address already in use",
+        "L4.log:191": "server exited with status 1"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "8080|1",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "ac13fab41636b53d57b36ef73f23b0d08ac1d6a2604f8bb95e38cf4811829968",
+        "chars": 11082,
+        "tokens": 3818,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "8080|1",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "710960f64c8cf5768e17be73a92aeb2960f544f8f8fd31e92000a1e2e6291443",
+        "chars": 2663,
+        "tokens": 911,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R5",
+      "tool": "read",
+      "input": "sunbeam_worker.py:1-133",
+      "question": "추론 워커의 유휴 종료 시간(초)과 큐 회수 기준(MiB)을 숫자로 답해라.",
+      "expected": "60|150",
+      "evidence": {
+        "sunbeam_worker.py:13": "IDLE_SECONDS: Final = 60",
+        "sunbeam_worker.py:15": "QUEUE_RELEASE_BYTES: Final = 150 * 1024**2"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "60|150",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "6dcb57e452117fe3ee4b49f8dec0be7e0dc80edd7433f9686a2e8c13a0e10695",
+        "chars": 4920,
+        "tokens": 1063,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "60|150",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "612f44f82c4bf166d0c523cc04fa067988610ac77bd6e64d1d83583b9dad94b2",
+        "chars": 2268,
+        "tokens": 520,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S5",
+      "tool": "bash",
+      "input": "rg -n \"_MAX|_MIN|_CAP|token|lines|items|length|self[.]|return|query|prompt|def \" ranking.py sunbeam_tokenizer.py sunbeam_mlx.py",
+      "question": "GPU 분할 조각 수 상한과 파일별 채점에 필요한 최소 행 수를 숫자로 답해라.",
+      "expected": "8192|16",
+      "evidence": {
+        "sunbeam_tokenizer.py:21": "_MAX_GPU_SEGMENTS = 8192  # Includes the prefix and question when dispatched together.",
+        "ranking.py:22": "_MIN_FILE_LINES: Final = 16"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "8192|16",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "02ba6bc7d5354a3b0dde88d84f71c0a7f1acc5e4b3b27e1db387348b85859b92",
+        "chars": 22485,
+        "tokens": 6220,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "?|16",
+        "correct": false,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "8643ca64c3c2999c6c9819c1a22497e92ae1d09a6aca3217adabf81768e3f32b",
+        "chars": 1742,
+        "tokens": 510,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "sunbeam_tokenizer.py:21"
+        ]
+      },
+      "missingFoundInSpill": true,
+      "spillLines": [
+        56
+      ]
+    },
+    {
+      "id": "L5",
+      "tool": "bash",
+      "input": "cat $BENCH/L5.log",
+      "question": "Which Rust error code, moved variable and file:line:column explain the compile failure? Include the source directory.",
+      "expected": "E0382|config|src/main.rs:52:20",
+      "evidence": {
+        "L5.log:170": "error[E0382]: borrow of moved value: `config`",
+        "L5.log:171": "--> src/main.rs:52:20"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "E0382|config|src/main.rs:52:20",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "b7102c7bcb89adf3ea14d92093afb0bcefad78d49a81d2b240b6be8b8b98ab2d",
+        "chars": 11472,
+        "tokens": 3940,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "E0382|config|src/main.rs:52:20",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "ca06a4b33ce7e2dd47b0a4ac9b06d0fc5b9fae839092fed3cc28d9a37b9918a7",
+        "chars": 2495,
+        "tokens": 876,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R6",
+      "tool": "read",
+      "input": "ranking.py:1-140",
+      "question": "Give the file grouping minimum lines, maximum file blocks and the length cap in characters.",
+      "expected": "16|8|256",
+      "evidence": {
+        "ranking.py:22": "_MIN_FILE_LINES: Final = 16",
+        "ranking.py:23": "_MAX_FILES: Final = 8",
+        "ranking.py:24": "_LENGTH_CAP_CHARS: Final = 256"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "16|8|256",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "c142aa2a0f170ae24c608fdfee4ddf45e00819cfbca0a775dd1e25ab496d562e",
+        "chars": 5848,
+        "tokens": 1423,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "16|8|256",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "723cf2ec6720bdc880403c0440af7cc0601e80ef37084554d65f32502f58e42c",
+        "chars": 2418,
+        "tokens": 636,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S6",
+      "tool": "bash",
+      "input": "rg -n \"_SECONDS|PER_REQUEST|_ONCE|self[.]|server|time|return|call|url|def |if |request|answer|ERROR|MAX_BODY\" server.py cloud.py preferred.py",
+      "question": "How many lines does the cloud client send per request, and what is the HTTP body cap in MiB?",
+      "expected": "300|32",
+      "evidence": {
+        "cloud.py:10": "LINES_PER_REQUEST = 300",
+        "server.py:22": "MAX_BODY = 32 * 1024 * 1024"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "300|32",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "c02b33e06e1554139281f075ab43b3b8c7194eeb535d9d3803573724fa5ec46b",
+        "chars": 15804,
+        "tokens": 4151,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "?|32",
+        "correct": false,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "515dcc1f45934a0d8cde6c1394b3e10a1e6f9e50685bdf5e55dee0039c69f551",
+        "chars": 1832,
+        "tokens": 498,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "cloud.py:10"
+        ]
+      },
+      "missingFoundInSpill": true,
+      "spillLines": [
+        169
+      ]
+    },
+    {
+      "id": "L6",
+      "tool": "bash",
+      "input": "cat $BENCH/L6.log",
+      "question": "동기화 작업의 예외 이름, 누락된 키, 발생 줄 번호를 답해라.",
+      "expected": "KeyError|owner_id|73",
+      "evidence": {
+        "L6.log:91": "File \"/app/jobs/sync.py\", line 73, in run",
+        "L6.log:93": "KeyError: 'owner_id'"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "KeyError|owner_id|73",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "88005db8aec9986c8b0a07b3dd6686c498d2d95066a9115e264ab0375acb6790",
+        "chars": 10955,
+        "tokens": 3861,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "KeyError|owner_id|73",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "7b370d16703daea0e534bb53ec7df489e1f65aae6b264988abb460ff13486f47",
+        "chars": 2567,
+        "tokens": 921,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R7",
+      "tool": "read",
+      "input": "cloud.py:1-57",
+      "question": "클라우드 요청당 줄 수와 최대 동시 요청 수를 숫자로 답해라.",
+      "expected": "300|16",
+      "evidence": {
+        "cloud.py:10": "LINES_PER_REQUEST = 300",
+        "cloud.py:11": "REQUESTS_AT_ONCE = 16"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "300|16",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "4f3cdf658bfea3c5fca59e30d6d87f3526d6cf3c26defb63be0688196a19e9fc",
+        "chars": 2749,
+        "tokens": 704,
+        "steps": [
+          "none"
+        ],
+        "holdout": false,
+        "rankCalls": 0,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "300|16",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "4f3cdf658bfea3c5fca59e30d6d87f3526d6cf3c26defb63be0688196a19e9fc",
+        "chars": 2749,
+        "tokens": 704,
+        "steps": [
+          "none"
+        ],
+        "holdout": false,
+        "rankCalls": 0,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S7",
+      "tool": "grep",
+      "input": "{\"pattern\":\"settings|Spotlight|spotlight|model|local|server|URL|env|sleep|timeout\",\"path\":\"index.ts\"}",
+      "question": "What are the exact preferred server setting key and the model setting key?",
+      "expected": "local-spotlight-ranking.preferredUrl|local-spotlight-ranking.model",
+      "evidence": {
+        "index.ts:32": "const PREFERRED_SETTING = \"local-spotlight-ranking.preferredUrl\";",
+        "index.ts:33": "const MODEL_SETTING = \"local-spotlight-ranking.model\";"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "local-spotlight-ranking.preferredUrl|local-spotlight-ranking.model",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "158a22675204b5b3c0691a764e434812f3a2e4aa01f2c84dcdf9415134358cba",
+        "chars": 4549,
+        "tokens": 1162,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "local-spotlight-ranking.preferredUrl|local-spotlight-ranking.model",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "4382bdcf3b1436305b301f4347c6f42b2d5ff47c3de1e8641670ab19c69ae863",
+        "chars": 1986,
+        "tokens": 527,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "L7",
+      "tool": "bash",
+      "input": "cat $BENCH/L7.log",
+      "question": "Which region rejected deployment, what was its quota and what amount was requested?",
+      "expected": "eu-west-1|20|24",
+      "evidence": {
+        "L7.log:33": "denied: quota exceeded for region eu-west-1 (limit 20, requested 24)"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "eu-west-1|20|24",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "eeba2b8896f66effe82224e8ab7b1f8dcf485bb186a9dd9b41bd138bd9d94bf7",
+        "chars": 11261,
+        "tokens": 3873,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "eu-west-1|20|24",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "f504cb40daae142f58b6285e993cdfd5da64dcf6cfe435607982511da00d2f3f",
+        "chars": 2527,
+        "tokens": 932,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "R8",
+      "tool": "read",
+      "input": "preferred.py:1-79",
+      "question": "Which header prevents forwarding loops, and how many seconds after failure before retry?",
+      "expected": "X-Local-Spotlight-Forwarded|30",
+      "evidence": {
+        "preferred.py:13": "FORWARDED = \"X-Local-Spotlight-Forwarded\"",
+        "preferred.py:12": "RETRY_SECONDS = 30"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "X-Local-Spotlight-Forwarded|30",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "2ac34f118f645255d1d03bb4029413d29d3574400adeaa4e4eb1291ca9becab3",
+        "chars": 3017,
+        "tokens": 669,
+        "steps": [
+          "none"
+        ],
+        "holdout": false,
+        "rankCalls": 0,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "X-Local-Spotlight-Forwarded|30",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "2ac34f118f645255d1d03bb4029413d29d3574400adeaa4e4eb1291ca9becab3",
+        "chars": 3017,
+        "tokens": 669,
+        "steps": [
+          "none"
+        ],
+        "holdout": false,
+        "rankCalls": 0,
+        "rankFailures": 0,
+        "missing": []
+      }
+    },
+    {
+      "id": "S8",
+      "tool": "grep",
+      "input": "{\"pattern\":\"server|request|SECONDS|slots|thread|CLOUD|answer|time|header|response|prefer|error\",\"path\":\"server.py\"}",
+      "question": "클라우드 동시 요청 수와 서버가 바쁠 때 Retry-After 초를 정수 두 개로 답해라.",
+      "expected": "8|2",
+      "evidence": {
+        "server.py:21": "CLOUD_REQUESTS = 8",
+        "server.py:133": "return self.reply(503, {\"error\": \"busy\"}, {\"Retry-After\": \"2\"})"
+      },
+      "paired": false,
+      "rawTextIdentical": null,
+      "full": {
+        "answer": "8|2",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "ed8970360c5cbdb84bd574a39f23320103c689685c7a537b451a6233d85c03ae",
+        "chars": 3132,
+        "tokens": 834,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": [
+          "server.py:133"
+        ]
+      },
+      "cut": {
+        "answer": "?|?",
+        "correct": false,
+        "toolError": "Path not found: server.py for cloud simultaneous requests and busy Retry-After seconds",
+        "toolInputMatches": false,
+        "textSha256": "d4defeabf438739f2f04212a763a158adc456c446350afa4a4b83ff11101cb70",
+        "chars": 86,
+        "tokens": null,
+        "steps": [],
+        "holdout": false,
+        "rankCalls": 0,
+        "rankFailures": 0,
+        "missing": null
+      }
+    },
+    {
+      "id": "L8",
+      "tool": "bash",
+      "input": "cat $BENCH/L8.log",
+      "question": "어떤 테이블이 없으며 실패한 SELECT 문이 요청한 열 이름은 무엇인가?",
+      "expected": "invoices_v2|id",
+      "evidence": {
+        "L8.log:206": "relation \"invoices_v2\" does not exist at character 15",
+        "L8.log:207": "STATEMENT: SELECT id FROM invoices_v2 LIMIT 1"
+      },
+      "paired": true,
+      "rawTextIdentical": true,
+      "full": {
+        "answer": "invoices_v2|id",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "330dec790ba2500615c3a5e3a81503de15503edc40342d3fc2f7165e4fca0de0",
+        "chars": 10990,
+        "tokens": 3876,
+        "steps": [
+          "window"
+        ],
+        "holdout": true,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      },
+      "cut": {
+        "answer": "invoices_v2|id",
+        "correct": true,
+        "toolError": null,
+        "toolInputMatches": true,
+        "textSha256": "d6f60d4df94ff4ba42c909d4d0ac3aefdeed1905356f3dd1eb5dbd9b124b4f5c",
+        "chars": 2567,
+        "tokens": 953,
+        "steps": [
+          "window"
+        ],
+        "holdout": false,
+        "rankCalls": 1,
+        "rankFailures": 0,
+        "missing": []
+      }
+    }
+  ]
+}

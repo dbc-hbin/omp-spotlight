@@ -43,11 +43,10 @@ def _queue_reclaimer() -> Callable[[], None]:
 
 def _serve(pipe: Connection, folder: Path, choice: str) -> None:
     """Only the private end of the parent pipe can supply work. EOF also covers parent exit."""
-    from model import sunbeam_scorer
-    from sunbeam_mlx import configure_runtime
+    from sunbeam_mlx import SunbeamScorer, configure_runtime
 
     configure_runtime(four_bit=True)
-    scorer = sunbeam_scorer(folder, choice)
+    scorer = SunbeamScorer(folder, choice)
     reclaim = _queue_reclaimer()
     with pipe:
         while True:

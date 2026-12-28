@@ -11,14 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import zstandard
 
-import cloud
+from model import DEFAULT, MODELS, SUNBEAM, fetch
 from preferred import FORWARDED, Preferred
 from ranking import FIELD_CHARS, context_of, score_search, search_documents
+from sunbeam_worker import SunbeamWorker
 
 PORT = 8791
-# Cloud models get their own port, so a session set to rank locally can never reach one.
-CLOUD_PORT = 8792
-CLOUD_REQUESTS = 8
 MAX_BODY = 32 * 1024 * 1024
 IDLE_EXIT_SECONDS = 30 * 60
 # omp stops waiting after 5 s, so an answer later than that is for nobody and only holds up other sessions.
@@ -63,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def busy(self):
+        self.server.need_model.set()
         self.reply(503, {"error": self.server.progress}, {"Retry-After": "2", "X-Model": self.server.choice})
 
     def preferred(self):
@@ -78,16 +77,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/spotlight":
             return self.reply(404, {"error": "not_found"})
         preferred = self.preferred()
-        if preferred and preferred.up():
-            self.send_response(204)
-            self.send_header("X-Model", self.server.choice)
-            self.send_header("X-Served-By", preferred.host)
-            return self.end_headers()
-        self.server.need_model.set()
-        if self.server.scorer is None:
+        via = preferred.host if preferred and preferred.up() else None
+        if not via and self.server.scorer is None:
             return self.busy()
         self.send_response(204)
         self.send_header("X-Model", self.server.choice)
+        if via:
+            self.send_header("X-Served-By", via)
         self.end_headers()
 
     def do_POST(self):
@@ -107,9 +103,6 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(*((404, {"error": "not_found"}) if length <= MAX_BODY else (413, {"error": "payload_too_large"})))
         body = self.rfile.read(length)
-        if self.server.cloud and self.headers.get("Origin"):
-            # A web page could otherwise spend the provider allowance.
-            return self.reply(403, {"error": "forbidden"})
         try:
             items, probes, context, query = decode(body, self.headers.get("Content-Encoding"))
         except (ValueError, KeyError, TypeError, AttributeError, OSError, zstandard.ZstdError) as error:
@@ -126,7 +119,6 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"{len(items)} items, {len(probes)} questions, forwarded, {(time.perf_counter() - began) * 1000:.0f} ms", flush=True)
                 return self.reply(200, answer)
         if self.server.scorer is None:
-            self.server.need_model.set()
             return self.busy()
         if not self.server.slots.acquire(timeout=max(0, arrived + QUEUE_SECONDS - time.monotonic())):
             print(f"busy: dropped {len(items)} items", flush=True)
@@ -135,8 +127,7 @@ class Handler(BaseHTTPRequestHandler):
             began = time.perf_counter()
             score = self.server.scorer.score
             deadline = arrived + ANSWER_SECONDS
-            sunbeam = not self.server.cloud and self.server.choice.startswith("mlx-sunbeam-")
-            documents = search_documents(items) if query and sunbeam else []
+            documents = search_documents(items) if query else []
             if documents:
                 scores, tokens = score_search(score, documents, query, deadline)
             else:
@@ -147,19 +138,11 @@ class Handler(BaseHTTPRequestHandler):
         except ChildProcessError as error:
             print(f"failed: {error}", flush=True)
             return self.reply(503, {"error": "worker_failed"})
-        except cloud.CloudError as error:
-            print(f"failed: dropped {len(items)} items, {error}", flush=True)
-            self.reply(503, {"error": "cloud_failed"})
-            if error.bad_key:
-                # The next omp turn starts a server with the current key.
-                self.wfile.flush()
-                os._exit(1)
-            return None
         finally:
             self.server.slots.release()
         answers = {name: {"scores": values} for name, values in zip(probes, scores)}
         print(f"{len(items)} items, {len(probes)} questions, {tokens} tokens, {(time.perf_counter() - began) * 1000:.0f} ms", flush=True)
-        self.reply(200, {"model": self.server.model, "answers": answers, "usage": {"input_tokens": tokens}})
+        self.reply(200, {"model": SUNBEAM, "answers": answers, "usage": {"input_tokens": tokens}})
 
     def log_message(self, *args):
         pass
@@ -170,11 +153,9 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
     scorer = None
-    model = None
     choice = None
     progress = "loading"
     preferred = None
-    cloud = False
     shared = False
     last_used = 0
 
@@ -193,39 +174,7 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def serve_cloud(model, url):
-    """model is PROVIDER/ID, url is the full System One endpoint."""
-    key = os.environ.get("RANKING_API_KEY")
-    if not key:
-        sys.exit(f"{model} needs its provider's key in RANKING_API_KEY")
-    try:
-        server = Server(("127.0.0.1", CLOUD_PORT), Handler)
-    except OSError:
-        sys.exit(f"port {CLOUD_PORT} is taken: already running")
-    server.cloud = True
-    server.choice = server.model = model
-    server.slots = threading.BoundedSemaphore(CLOUD_REQUESTS)
-    server.need_model = threading.Event()
-    server.last_used = time.monotonic()
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    scorer = cloud.Scorer(url, model.split("/", 1)[1], key)
-    try:
-        scorer.score(["warm", "up"], ["ready?"], "", time.monotonic() + 30)
-    except (cloud.CloudError, TimeoutError) as error:
-        sys.exit(f"{model} is not usable: {error}")
-    server.scorer = scorer
-    print(f"ready on http://127.0.0.1:{CLOUD_PORT}/v1/spotlight", flush=True)
-    while not server.idle():
-        time.sleep(30)
-
-
-def main(model, host="127.0.0.1", prefer=None, cloud_url=None):
-    if cloud_url:
-        if host != "127.0.0.1" or prefer:
-            sys.exit(f"{model} runs in the cloud, so --host and --prefer do not apply")
-        if "/" not in model:
-            sys.exit(f"a cloud model is named PROVIDER/ID, not {model}")
-        return serve_cloud(model, cloud_url)
+def main(model: str, host: str = "127.0.0.1", prefer: str | None = None) -> None:
     try:
         server = Server((host, PORT), Handler)
     except OSError:
@@ -239,53 +188,22 @@ def main(model, host="127.0.0.1", prefer=None, cloud_url=None):
     if not prefer:
         server.need_model.set()
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    from model import MODELS, fetch
-
-    chosen = MODELS[model]
-    folder = fetch(chosen.name, chosen.revision, server.report)
+    folder = fetch(server.report)
     # The preferred machine may do all the work, so GPU memory is taken only when this one has to.
     while not server.need_model.wait(30):
         if server.idle():
             return
-    # Imported only once the port is ours, so a duplicate launch exits before loading torch.
-    worker = None
-    if model.startswith("mlx-sunbeam-") and model.endswith("-4bit"):
-        from sunbeam_worker import SunbeamWorker
-
-        scorer = worker = SunbeamWorker(folder, model)
-    elif model.startswith("mlx-sunbeam-"):
-        from sunbeam_mlx import SunbeamScorer, configure_runtime
-
-        configure_runtime(four_bit=False)
-        scorer = SunbeamScorer(folder, model)
-    elif model.startswith("mlx-"):
-        from mlx_scorer import MLXScorer
-
-        scorer = MLXScorer(folder, chosen.heads)
-    else:
-        from scorer import Scorer
-
-        scorer = Scorer(folder, chosen.heads)
-    server.model = chosen.name
-    scorer.score(["warm", "up"], ["ready?"])
+    worker = SunbeamWorker(folder, model)
+    worker.score(["warm", "up"], ["ready?"])
     server.last_used = time.monotonic()
-    server.scorer = scorer
+    server.scorer = worker
     print(f"ready on http://127.0.0.1:{PORT}/v1/spotlight", flush=True)
-    if worker:
-        return worker.serve_until_idle(server.slots, server.idle)
-    while not server.idle():
-        time.sleep(30)
+    worker.serve_until_idle(server.slots, server.idle)
 
 
 if __name__ == "__main__":
-    from model import DEFAULT, MODELS
-
     options = argparse.ArgumentParser()
-    options.add_argument("--model", default=DEFAULT, help=f"{' or '.join(MODELS)}, or PROVIDER/ID with --cloud-url")
-    options.add_argument("--cloud-url", help="System One endpoint of a cloud model, which receives the tool output")
+    options.add_argument("--model", choices=MODELS, default=DEFAULT)
     options.add_argument("--host", default="127.0.0.1", help="0.0.0.0 serves other machines and never exits when idle")
     options.add_argument("--prefer", help="address of a server to use while it answers")
-    chosen = options.parse_args()
-    if not chosen.cloud_url and chosen.model not in MODELS:
-        options.error(f"{chosen.model} is not a local model ({', '.join(MODELS)})")
-    main(**vars(chosen))
+    main(**vars(options.parse_args()))
