@@ -144,7 +144,8 @@ PY
 
 ## 출처와 라이선스
 
-- [Snazzie/omp-local-spotlight-ranking](https://github.com/Snazzie/omp-local-spotlight-ranking/tree/b4ca1c184d9fe8797e60cfa8ed6656d58b0b305a)의 확장과 로컬 서버를 기반으로 만들었습니다. 원본의 [MIT 저작권 고지](LICENSE)를 보존했습니다.
-- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 조건을 따릅니다. 원본의 MIT 고지가 이 조건을 대체하지 않습니다.
+- dbc-hbin이 직접 작성한 코드에는 [MIT 라이선스](LICENSE)가 적용됩니다. 아래의 Sunbeam 이식 코드와 파생물은 제외합니다.
+- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
+- 원본 확장과 로컬 서버의 출처 및 MIT 고지는 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)에 있습니다.
 - 모델 구조는 [MLX LM의 Gemma 4 구현](https://github.com/ml-explore/mlx-lm/blob/v0.32.2/mlx_lm/models/gemma4_text.py)을, 융합 커널의 열 배치는 [ippon의 qgemm](https://github.com/sqwishai/ippon/blob/2d6e588d3ec4677a62c30a3bff6d24ccea5debf5/src/ippon/kernels/qgemm.py)을 참고했습니다.
 - `sunbeam_student.npz`와 `sunbeam_evaljs.npz`는 별도 Adaptive 실험용 소형 파일입니다. 위의 Medium 4비트 경로에서는 사용하지 않습니다.

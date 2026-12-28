@@ -13,28 +13,18 @@ import zstandard
 
 import cloud
 from preferred import FORWARDED, Preferred
+from ranking import FIELD_CHARS, context_of, score_search, search_documents
 
 PORT = 8791
 # Cloud models get their own port, so a session set to rank locally can never reach one.
 CLOUD_PORT = 8792
 CLOUD_REQUESTS = 8
 MAX_BODY = 32 * 1024 * 1024
-FIELD_CHARS = 2000
 IDLE_EXIT_SECONDS = 30 * 60
 # omp stops waiting after 5 s, so an answer later than that is for nobody and only holds up other sessions.
 ANSWER_SECONDS = 5
 # Most rankings take under a second, so one that starts by now can still arrive in time.
 QUEUE_SECONDS = 4
-
-
-def context_of(state, source):
-    parts = [
-        ("Task", state.get("task")),
-        ("Earlier commands", "\n".join(state.get("commands") or [])[-FIELD_CHARS:]),
-        ("Agent", state.get("said")),
-        ("Command", source),
-    ]
-    return "\n".join(f"{name}: {text[:FIELD_CHARS]}" for name, text in parts if text)
 
 
 def decode(body, encoding):
@@ -52,9 +42,11 @@ def decode(body, encoding):
     if not 1 <= len(questions) <= 32:
         raise ValueError("expected 1-32 questions")
     state = request.get("state") or {}
-    intent = state.get("intent") or state.get("task") or "the result"
-    probes = {name: question["probe"].replace("{intent}", intent[:FIELD_CHARS]) for name, question in questions.items()}
-    return items, probes, context_of(state, request.get("source"))
+    intent = (state.get("intent") or state.get("task") or "")[:FIELD_CHARS]
+    probes = {name: question["probe"].replace("{intent}", intent or "the result") for name, question in questions.items()}
+    # OMP's generic line probe does not include the user's intent. Never replace a specific question.
+    query = intent.strip() if probes == {"line": "The most important line in this output is: `"} else ""
+    return items, probes, context_of(state, request.get("source")), query
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             # A web page could otherwise spend the provider allowance.
             return self.reply(403, {"error": "forbidden"})
         try:
-            items, probes, context = decode(body, self.headers.get("Content-Encoding"))
+            items, probes, context, query = decode(body, self.headers.get("Content-Encoding"))
         except (ValueError, KeyError, TypeError, AttributeError, OSError, zstandard.ZstdError) as error:
             return self.reply(400, {"error": "bad_request", "message": str(error)})
         self.server.last_used = time.monotonic()
@@ -141,7 +133,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, {"error": "busy"}, {"Retry-After": "2"})
         try:
             began = time.perf_counter()
-            scores, tokens = self.server.scorer.score(items, list(probes.values()), context, arrived + ANSWER_SECONDS)
+            score = self.server.scorer.score
+            deadline = arrived + ANSWER_SECONDS
+            sunbeam = not self.server.cloud and self.server.choice.startswith("mlx-sunbeam-")
+            documents = search_documents(items) if query and sunbeam else []
+            if documents:
+                scores, tokens = score_search(score, documents, query, deadline)
+            else:
+                scores, tokens = score(items, list(probes.values()), context, deadline)
         except TimeoutError as error:
             print(f"too slow: dropped {len(items)} items, {error}, {(time.perf_counter() - began) * 1000:.0f} ms", flush=True)
             return self.reply(503, {"error": "too_slow"})

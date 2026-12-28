@@ -1,8 +1,43 @@
-"""Lossless storage for long Sunbeam document KV pairs on Metal."""
+"""Bounded, lossless storage for Sunbeam document KV pairs on Metal."""
 
+from collections import OrderedDict
 from functools import cache
+from typing import Final
 
 import mlx.core as mx
+
+from sunbeam_readout import Document
+
+_MAX_DOCUMENTS: Final = 8
+_MAX_CACHE_BYTES: Final = 64 * 1024**2
+
+
+class DocumentCache:
+    """Per-scorer LRU of complete prefixes; questions and scores are never cached."""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[bytes, tuple[Document, int]] = OrderedDict()
+
+    def get(self, digest: bytes) -> Document | None:
+        entry = self._entries.get(digest)
+        if entry is None:
+            return None
+        self._entries.move_to_end(digest)
+        return entry[0]
+
+    def store(self, document: Document) -> None:
+        """Charge the actual arrays after packing, including layers that stayed raw."""
+        key = document.digest
+        if key is None:  # One window of a larger document.
+            return
+        compact_kv(document.layers)
+        size = document.layout.counts.nbytes + document.layout.ends.nbytes
+        size += sum(layer.nbytes for layer in document.layers.values())
+        if size > _MAX_CACHE_BYTES:
+            return
+        self._entries[key] = document, size
+        while len(self._entries) > _MAX_DOCUMENTS or sum(n for _, n in self._entries.values()) > _MAX_CACHE_BYTES:
+            self._entries.popitem(last=False)
 
 
 @cache

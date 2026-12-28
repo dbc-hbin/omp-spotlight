@@ -271,7 +271,5 @@ class AdaptiveScorer(SunbeamScorer):
             other, used = super().score(items, [probes[i] for i in remaining], context, deadline)
             answers.update(zip(remaining, other, strict=True))
             tokens += used
-        else:
-            self._document = None
         self.student_hits += hits
         return [answers[i] for i in range(len(probes))], tokens

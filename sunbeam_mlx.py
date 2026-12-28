@@ -16,7 +16,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from ranking import FASTER_PACE, WINDOW_TOKENS
-from sunbeam_kv import compact_kv, join_kv
+from sunbeam_kv import DocumentCache, join_kv
 from sunbeam_layers import Projections, TinyConfig, TinyModel
 from sunbeam_readout import Document, LineLayout, Readout, ReadoutHead
 from sunbeam_tokenizer import CompactTokenizer, document_key, token_windows
@@ -117,7 +117,7 @@ class SunbeamScorer:
         levels = dict(zip(("low", "medium", "high"), cfg["exit_depths"], strict=True))
         self.depth = levels[choice.removeprefix("mlx-sunbeam-").removesuffix("-8bit").removesuffix("-4bit")]
         self.group_size = 32 if choice.endswith("-4bit") else None
-        self._document: Document | None = None
+        self._documents = DocumentCache()
         if self.group_size is not None:
             self.tokenizer = CompactTokenizer(folder)
         else:
@@ -169,16 +169,13 @@ class SunbeamScorer:
 
     def _prepare(self, inputs: tuple[mx.array, LineLayout], digest: bytes | None) -> Document:
         """Compute document KV once. The prefix cannot see the question or its context."""
-        self._document = None
         ids, layout = inputs
         document = Document(digest, layout)
         # Commit work before the small allocator budget stalls the Metal queue.
         with _scratch_buffers(128), mx.config.scoped_update(MLX_MAX_MB_PER_BUFFER=8):
             self._features([(ids, Readout(layout, ids.size + len(self.prefix), document))])
             mx.eval(list(document.layers.values()))
-        if digest is not None:
-            compact_kv(document.layers)
-            self._document = document
+        self._documents.store(document)
         return document
 
     def _ask(self, doc: Document, queries: list[mx.array]) -> Iterator[tuple[mx.array, mx.array, mx.array]]:
@@ -243,8 +240,9 @@ class SunbeamScorer:
         prompt = None
         if self.group_size is not None:
             digest = document_key(items)
-            if self._document is not None and self._document.digest == digest:
-                yield len(items), self._document.layout.doc_len - 1, self._document, None
+            document = self._documents.get(digest)
+            if document is not None:
+                yield len(items), document.layout.doc_len - 1, document, None
                 return
             encoded, prompt = self.tokenizer.encode_request(_chunks(items), self.bos, _PREFIX, question)
             if isinstance(encoded, tuple):
