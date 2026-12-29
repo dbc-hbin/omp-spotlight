@@ -65,19 +65,23 @@ def adapters(name: str, head_hash: str):
 
 
 class Scorer:
-    def __init__(self):
+    def __init__(self, depth: int = 15) -> None:
         folder = ROOT / "checkpoint"
         self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
         self.tokenizer.no_padding()
         self.tokenizer.no_truncation()
         self.prefix = self.encode(PREFIX)
-        self.head = Head(ROOT, folder)
-        digest = hashlib.sha256((ROOT / "spotlight_medium.safetensors").read_bytes()).hexdigest()
-        multi = adapters("spotlight_multifile.safetensors", digest)
-        self.profiles = {"base": {}, "single": {}, "text": adapters("spotlight_backbone.safetensors", digest)}
-        for name, gain in (("search", 0.25), ("quantity", 0.5)):
-            self.profiles[name] = {k: v * gain if k.endswith(".b") else v for k, v in multi.items()}
-        self.backbone = Model(ROOT)
+        self.head = Head(ROOT, folder, depth)
+        self.depth = depth
+        self.profiles = {"base": {}}
+        if depth == 15:
+            digest = hashlib.sha256((ROOT / "spotlight_medium.safetensors").read_bytes()).hexdigest()
+            multi = adapters("spotlight_multifile.safetensors", digest)
+            self.profiles["single"] = {}
+            self.profiles["text"] = adapters("spotlight_backbone.safetensors", digest)
+            for name, gain in (("search", 0.25), ("quantity", 0.5)):
+                self.profiles[name] = {k: v * gain if k.endswith(".b") else v for k, v in multi.items()}
+        self.backbone = Model(ROOT, depth)
         self.docs = OrderedDict()
         self.results = OrderedDict()
         self.doc_bytes = 0
@@ -127,31 +131,13 @@ class Scorer:
                 evicted, _ = self.results.popitem(last=False)[1]
                 self.result_rows -= len(evicted) * len(evicted[0])
 
-    def reserve(self, docs, prompt):
-        # Count exact per-row and unique-token storage (hidden, inverse, RoPE,
-        # and 14 gates), plus one per-sequence scratch region reused across files.
-        persistent = 0
-        scratch = 0
-        for _, ids, cache in docs:
-            tokens = prompt if cache else ids + prompt
-            rows = len(tokens)
-            keys = len(ids) + len(prompt)
-            persistent += rows * (3072 + 4 + 1536) + len(set(tokens)) * 7168
-            # Normalized input, global K/V and transposed V, Q and output tile,
-            # and the maximum FP32 readout or attention score slab.
-            attention = 3072 * rows + 3072 * keys + min(1024, rows) * 16384
-            attention += max(min(128, rows) * 16 * (keys + 63), min(32, len(prompt)) * 32 * (keys + 31) + keys * 96)
-            ff = min(rows, 1024) * 27648
-            scratch = max(scratch, attention, ff)
-        # 52 MiB ping-pong or 26 MiB single, plus alignment, LoRA, masks,
-        # small transfer blocks and the auxiliary projection during embedding.
-        mib = ((persistent + scratch + 1048575) >> 20) + 59
-        self.backbone.g.begin(mib if mib <= 188 else min(220, max(189, mib - 25)))
+    def _profile(self, items: list[str], probes: list[str], context: str | None) -> str:
+        return readout_profile(items, probes, context) if self.depth == 15 else "base"
 
     def prime_search(self, documents, query, deadline):
         # score_search still owns all weighting/reranking, including cross-file terms.
         query = query.strip().partition("\n")[0].strip()
-        profile = readout_profile(documents[0], [query], None)
+        profile = self._profile(documents[0], [query], None)
         missing = {}
         for lines in documents:
             key = document_key(lines)
@@ -170,7 +156,7 @@ class Scorer:
             if time.monotonic() > deadline:
                 raise TimeoutError("search deadline")
             inputs = [doc for _, doc, _ in batch]
-            self.reserve(inputs, prompt)
+            self.backbone.reserve(inputs, prompt)
             outputs = self.backbone.batch(inputs, prompt, len(self.prefix), self.profiles[profile])
             for (req, doc, new), features in zip(batch, outputs, strict=True):
                 if new:
@@ -198,7 +184,7 @@ class Scorer:
             g.release()
 
     def score(self, items, probes, context="", deadline=None):
-        profile = readout_profile(items, probes, context)
+        profile = self._profile(items, probes, context)
         key = document_key(items)
         request = (key, profile, context, tuple(probes))
         if request in self.results:
@@ -212,10 +198,9 @@ class Scorer:
         try:
             for end, (counts, ids, cache) in self.windows(items, key):
                 for prompt, answer in zip(prompts, answers, strict=True):
-                    self.reserve([(counts, ids, cache)], prompt)
-                    (features,) = self.backbone.batch(
-                        [(counts, ids, cache)], prompt, len(self.prefix), self.profiles[profile]
-                    )
+                    inputs = [(counts, ids, cache)]
+                    self.backbone.reserve(inputs, prompt)
+                    (features,) = self.backbone.batch(inputs, prompt, len(self.prefix), self.profiles[profile])
                     answer.extend(self.head.classify(features, counts, profile).tolist())
                     tokens += len(ids) + len(prompt)
                     if deadline is not None and time.monotonic() > deadline:

@@ -122,9 +122,9 @@ extern "C" __global__ void gated(bf16* g,const bf16* u,int n) {
     g[i]=narrow(widen(narrow(.5f*z*(1.f+tanhf(.7978845608f*z*(1.f+.044715f*z*z)))))*widen(u[i]));
 }
 
-extern "C" __global__ void layer_gate(bf16* gate,const bf16* extra,const int* ids,int layer){
+extern "C" __global__ void layer_gate(bf16* gate,const bf16* extra,const int* ids,int layer,int width){
     int i=blockIdx.x*256+threadIdx.x;
-    int j=(ids[blockIdx.x]*14+layer)*256+threadIdx.x;
+    int j=ids[blockIdx.x]*width+layer*256+threadIdx.x;
     float z=widen(gate[i]);
     gate[i]=narrow(widen(narrow(.5f*z*(1.f+tanhf(.7978845608f*z*(1.f+.044715f*z*z)))))*widen(extra[j]));
 }

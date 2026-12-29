@@ -9,12 +9,14 @@ from pathlib import Path
 from ranking import score_search, search_documents
 
 
-def prepare(log: bool) -> int:
+def prepare(log: bool, depth: int) -> int:
+    global _depth
+    _depth = depth
     if log:
         sys.stdout = sys.stderr = Path(__file__).with_name("server.log").open("a", encoding="utf-8", buffering=1)
     from native_score import Scorer
 
-    print(f"standby pid={os.getpid()} backend={Scorer.__module__}", flush=True)
+    print(f"standby pid={os.getpid()} backend={Scorer.__module__} depth={depth}", flush=True)
     return os.getpid()
 
 
@@ -22,7 +24,7 @@ def prepare(log: bool) -> int:
 def scorer():
     from native_score import Scorer
 
-    return Scorer()
+    return Scorer(_depth)
 
 
 def warm():
