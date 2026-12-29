@@ -1,0 +1,13 @@
+{
+  "name": "omp-spotlight-rocm",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "Sunbeam Medium 4-bit + LoRA on AMD ROCm for Windows (local only)",
+  "omp": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "license": "(MIT AND CC-BY-NC-SA-4.0)"
+}

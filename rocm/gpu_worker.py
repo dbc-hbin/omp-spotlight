@@ -1,0 +1,57 @@
+"""One ROCm context per active burst. Standby loads CPU libraries only."""
+
+import os
+import sys
+import time
+from functools import cache
+from pathlib import Path
+
+from ranking import score_search, search_documents
+
+
+def prepare(log: bool) -> int:
+    if log:
+        sys.stdout = sys.stderr = Path(__file__).with_name("server.log").open("a", encoding="utf-8", buffering=1)
+    from native_score import Scorer
+
+    print(f"standby pid={os.getpid()} backend={Scorer.__module__}", flush=True)
+    return os.getpid()
+
+
+@cache
+def scorer():
+    from native_score import Scorer
+
+    return Scorer()
+
+
+def warm():
+    scorer().score(["warm", "up"], ["ready?"])
+    print("ready HIP gfx1201", flush=True)
+
+
+def park():
+    scorer().park()
+    print("parked: CPU cache cleared", flush=True)
+
+
+def rank(items, probes, context, query, deadline):
+    start = time.perf_counter()
+    if time.monotonic() >= deadline:
+        raise TimeoutError("queue deadline")
+    documents = search_documents(items) if query else []
+    worker = scorer()
+    worker.backbone.g.peak = 0
+    worker.backbone.g.reserved = 0
+    if documents:
+        worker.prime_search(documents, query, deadline)
+        scores, tokens = score_search(worker.score, documents, query, deadline)
+    else:
+        scores, tokens = worker.score(items, list(probes.values()), context, deadline)
+    elapsed = (time.perf_counter() - start) * 1000
+    print(
+        f"{len(items)} items, {len(probes)} questions, {tokens} tokens, {elapsed:.2f} ms, "
+        f"arena_used={worker.backbone.g.peak >> 20} reserved={worker.backbone.g.reserved >> 20} MiB",
+        flush=True,
+    )
+    return {name: {"scores": row} for name, row in zip(probes, scores, strict=True)}, tokens
