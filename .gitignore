@@ -5,5 +5,8 @@ __pycache__/
 .env.*
 .audit/
 *.safetensors
+!spotlight_medium.safetensors
+!spotlight_backbone.safetensors
+!spotlight_multifile.safetensors
 *.gguf
 *.log

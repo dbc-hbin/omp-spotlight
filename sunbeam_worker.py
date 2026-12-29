@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from copy import copy
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Final
@@ -41,12 +42,86 @@ def _queue_reclaimer() -> Callable[[], None]:
     return reclaim
 
 
+def _adapters(scorer, head_path: Path, filename: str):
+    """Load only the query-side projections trained with this exact Medium readout."""
+    import hashlib
+
+    import mlx.core as mx
+
+    from model import DEFAULT, REVISION
+    from sunbeam_mlx import adapter_shapes
+
+    path = head_path.with_name(filename)
+    weights, meta = mx.load(str(path), return_metadata=True)
+    if (meta.get("model") != DEFAULT or meta.get("revision") != REVISION
+            or meta.get("head_sha256") != hashlib.sha256(head_path.read_bytes()).hexdigest()):
+        raise ValueError("Spotlight LoRA does not match the backbone and readout")
+    shapes = adapter_shapes(scorer.model)
+    if weights.keys() != shapes.keys() or any(
+        v.shape != shapes[k] or v.dtype != mx.float32 for k, v in weights.items()
+    ):
+        raise ValueError("Invalid Spotlight LoRA projections")
+    if not mx.all(mx.stack([mx.all(mx.isfinite(v)) for v in weights.values()])).item():
+        raise ValueError("Nonfinite Spotlight LoRA weights")
+    return weights
+
+
+def _ranking_score(scorer, choice: str) -> Callable:
+    """Share the quantized backbone, tokenizer and document cache across readouts."""
+    from model import DEFAULT, REVISION
+
+    if choice != DEFAULT:
+        return scorer.score
+
+    import mlx.core as mx
+
+    from ranking import readout_profile
+    from sunbeam_readout import ReadoutHead
+
+    path = Path(__file__).with_name("spotlight_medium.safetensors")
+    learned, meta = mx.load(str(path), return_metadata=True)
+    original = scorer.head.weights
+    if meta.get("revision") != REVISION or meta.get("model") != choice:
+        raise ValueError("Spotlight readout does not match the backbone")
+    if learned.keys() != {k for k in original if not k.startswith("idx_")} or any(
+        v.shape != original[k].shape or v.dtype != mx.float32 for k, v in learned.items()
+    ):
+        raise ValueError("Invalid Spotlight readout parameters")
+
+    profiles = {"base": scorer.score}
+    search = _adapters(scorer, path, "spotlight_multifile.safetensors")
+    for name, strength in (("text", 1.0), ("search", 0.5), ("quantity", 0.0)):
+        # Blend once at startup, never by running two inferences per request.
+        branch = copy(scorer)
+        if strength:
+            params = learned if strength == 1 else {
+                k: original[k] + strength * (v - original[k]) for k, v in learned.items()
+            }
+            branch.head = ReadoutHead({**original, **params})
+        if name == "text":
+            branch.adapters = _adapters(branch, path, "spotlight_backbone.safetensors")
+        else:
+            if name == "search":
+                profiles["single"] = copy(branch).score
+            # One adapter shared by both file-ranking heads. Only scale B;
+            # the document prefix and the generic line ranker are unchanged.
+            gain = 0.5 if name == "quantity" else 0.25
+            branch.adapters = {k: v * gain if k.endswith(".b") else v for k, v in search.items()}
+        mx.eval(branch.head.weights, branch.adapters)
+        profiles[name] = branch.score
+
+    def score(items, probes, context, deadline):
+        return profiles[readout_profile(items, probes, context)](items, probes, context or "", deadline)
+
+    return score
+
+
 def _serve(pipe: Connection, folder: Path, choice: str) -> None:
     """Only the private end of the parent pipe can supply work. EOF also covers parent exit."""
     from sunbeam_mlx import SunbeamScorer, configure_runtime
 
     configure_runtime(four_bit=True)
-    scorer = SunbeamScorer(folder, choice)
+    score = _ranking_score(SunbeamScorer(folder, choice), choice)
     reclaim = _queue_reclaimer()
     with pipe:
         while True:
@@ -55,7 +130,7 @@ def _serve(pipe: Connection, folder: Path, choice: str) -> None:
             except EOFError:
                 return
             try:
-                result = scorer.score(*request)
+                result = score(*request)
             except TimeoutError as error:
                 result = error
             else:
@@ -109,7 +184,7 @@ class SunbeamWorker:
             )
         return parent
 
-    def score(self, items: list[str], probes: list[str], context: str = "", deadline: float | None = None
+    def score(self, items: list[str], probes: list[str], context: str | None = "", deadline: float | None = None
               ) -> tuple[list[list[float]], int]:
         """The request's original deadline includes reloading after inactivity."""
         if self.pipe is None:

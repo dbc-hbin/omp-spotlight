@@ -25,6 +25,22 @@ from sunbeam_tokenizer import CompactTokenizer, document_key, token_windows
 _PREFIX: Final = "\n\n---\nFind all lines relevant to the following query:\n"
 _SUFFIX: Final = "\nRelevant lines:"
 _pool_buffers = False
+LORA_LAYERS: Final = (9, 12, 14)
+LORA_RANK: Final = 4
+
+
+def adapter_shapes(model: TinyModel) -> dict[str, tuple[int, int]]:
+    """Medium uses Q and V except at its last layer, which only reads attention."""
+    shapes = {}
+    for i in LORA_LAYERS:
+        layer = model.layers[i].self_attn
+        projections = {"q": layer.n_heads}
+        if i < len(model.layers) - 1:
+            projections["v"] = layer.n_kv_heads
+        for name, heads in projections.items():
+            shapes[f"{i}.{name}.a"] = (model.config.hidden_size, LORA_RANK)
+            shapes[f"{i}.{name}.b"] = (LORA_RANK, heads * layer.head_dim)
+    return shapes
 
 
 def configure_runtime(four_bit: bool) -> None:
@@ -59,12 +75,13 @@ class _Attention(Projections):
     def __call__(self, x: mx.array, mask: Readout, shared_kv=None):
         """Use the layer's mask argument for request-local prefix boundaries and output."""
         batch, length, _ = x.shape
-        q = self.q_proj(x).reshape(batch, length, self.n_heads, self.head_dim)
+        q = mask.project(self.layer_idx, "q", self.q_proj, x).reshape(batch, length, self.n_heads, self.head_dim)
         q = self.rope(self.q_norm(q).transpose(0, 2, 1, 3), offset=mask.offset)
         if shared_kv is None:
             shape = (batch, length, self.n_kv_heads, self.head_dim)
             k = self.rope(self.k_norm(self.k_proj(x).reshape(shape)).transpose(0, 2, 1, 3), offset=mask.offset)
-            v = mx.fast.rms_norm(self.v_proj(x).reshape(shape), None, self.config.rms_norm_eps).transpose(0, 2, 1, 3)
+            value = mask.project(self.layer_idx, "v", self.v_proj, x)
+            v = mx.fast.rms_norm(value.reshape(shape), None, self.config.rms_norm_eps).transpose(0, 2, 1, 3)
             if mask.document is not None:
                 states = mask.document.layers
                 if mask.offset:
@@ -86,7 +103,7 @@ class _Attention(Projections):
             mask.collect(q[:, :, mask.query_start - mask.offset:], k)
             # The document is bidirectional. A query token sees the whole document and its own past.
             if mask.offset:
-                out = self._query_attention(q, k, v)
+                out = mask.attend(self, q, k, v)
             else:
                 n = mask.layout.doc_len
                 doc = attend(q[:, :, :n], k[:, :, :n], v[:, :, :n], scale=self.scale)
@@ -112,6 +129,8 @@ def _backbone(folder: Path, config: TinyConfig, depth: int, group_size: int | No
 
 
 class SunbeamScorer:
+    adapters: dict[str, mx.array] | None = None
+
     def __init__(self, folder: Path, choice: str) -> None:
         """Load the pinned Gemma 4 backbone and its effort-specific FP32 head."""
         cfg = json.loads((folder / "sunbeam_config.json").read_text())
@@ -164,7 +183,8 @@ class SunbeamScorer:
             k, _ = shared
         if readout.prefill:
             return
-        q = attn.q_proj(x[:, start - readout.offset:]).reshape(1, -1, attn.n_heads, attn.head_dim)
+        query = readout.project(attn.layer_idx, "q", attn.q_proj, x[:, start - readout.offset:])
+        q = query.reshape(1, -1, attn.n_heads, attn.head_dim)
         q = attn.rope(attn.q_norm(q).transpose(0, 2, 1, 3), offset=start)
         readout.collect(q, k, prefix)
 
@@ -197,7 +217,8 @@ class SunbeamScorer:
             groups = 4 if area > 4 * 1024**2 else 2 if area > 1024**2 else 1
             if area > 8 * 1024**2:
                 groups = 8
-            batch = [(q, Readout(doc.layout, n + len(self.prefix), doc, n, head_groups=groups))
+            batch = [(q, Readout(doc.layout, n + len(self.prefix), doc, n,
+                                 head_groups=groups, adapters=self.adapters))
                      for q in queries[i:i + count]]
             # Vector-sized probes can queue many layers before filling a command buffer.
             # Beyond five 64-row tiles, queued temporaries can exceed 1 GB even on a short document.
@@ -260,7 +281,7 @@ class SunbeamScorer:
             key = digest if layout.ends.size == len(items) else None
             yield end, layout.doc_len - 1, self._prepare(inputs, key), prompt
 
-    def score(self, items: list[str], probes: list[str], context: str = "", deadline: float | None = None
+    def score(self, items: list[str], probes: list[str], context: str | None = "", deadline: float | None = None
               ) -> tuple[list[list[float]], int]:
         """Preserve one probability per original item and question, including blank lines."""
         started = time.monotonic()

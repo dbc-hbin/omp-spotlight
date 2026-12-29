@@ -50,10 +50,25 @@ class Readout:
     offset: int = 0
     features: list[mx.array] = field(default_factory=list)
     head_groups: int = 1
+    adapters: Mapping[str, mx.array] | None = None
 
     @property
     def prefill(self) -> bool:
         return self.document is not None and not self.offset
+
+    def project(self, layer: int, name: str, projection: nn.Module, x: mx.array) -> mx.array:
+        """Adapt only the question. A cached document must never depend on the probe."""
+        base = projection(x)
+        if not self.offset or self.adapters is None:
+            return base
+        key = f"{layer}.{name}"
+        if key + ".a" not in self.adapters:
+            return base
+        delta = x.astype(mx.float32) @ self.adapters[key + ".a"] @ self.adapters[key + ".b"]
+        return (base + delta).astype(base.dtype)
+
+    def attend(self, attention, q: mx.array, k: mx.array, v: mx.array) -> mx.array:
+        return attention._query_attention(q, k, v)
 
     def collect(self, q: mx.array, k: mx.array, prefix: mx.array | None = None) -> None:
         """Bound the live FP32 scores without splitting a query or a line."""
@@ -184,8 +199,14 @@ def line_features(q: mx.array, k: mx.array, layout: LineLayout, *,
             output_shapes=[(counts.size, 4 * heads)], output_dtypes=[mx.float32],
         )[0]
 
+    return pool_lines(values, layout)
+
+
+def pool_lines(values: mx.array, layout: LineLayout) -> mx.array:
+    """Differentiable counterpart of the Metal pooling kernel, also used on CPU."""
+    counts = layout.counts
     tokens = values[:, 1:]
-    line_ids = mx.searchsorted(layout.ends, mx.arange(doc_len - 1), side="right")
+    line_ids = mx.searchsorted(layout.ends, mx.arange(layout.doc_len - 1), side="right")
     maxima = mx.full((tokens.shape[0], counts.size), -mx.inf).at[:, line_ids].maximum(tokens)
     sm_max, centered_max, raw_max = mx.split(maxima, 3)
     centered_sum = mx.zeros_like(centered_max).at[:, line_ids].add(mx.split(tokens, 3)[1])
@@ -221,6 +242,10 @@ class ReadoutHead:
         """Score concatenated global layer features in increasing layer order."""
         # Retire the large attention intermediates before building the small head.
         mx.eval(features)
+        return self.classify(features, counts, doc_tokens)
+
+    def classify(self, features: mx.array, counts: mx.array, doc_tokens: int) -> tuple[mx.array, mx.array, mx.array]:
+        """Pure MLX readout; the inference wrapper owns synchronization."""
         x = features.astype(mx.float32)
         w = self.weights
         sm = mx.clip(x[:, w["idx_sm"]], -15.0, 0.0)
