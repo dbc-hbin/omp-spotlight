@@ -13,7 +13,7 @@ import zstandard
 
 from model import DEFAULT, MODELS, SUNBEAM, fetch
 from preferred import FORWARDED, Preferred
-from ranking import FIELD_CHARS, context_of, score_search, search_documents
+from ranking import FIELD_CHARS, LINE_PROBE, context_of, score_search, search_documents
 from sunbeam_worker import SunbeamWorker
 
 PORT = 8791
@@ -43,7 +43,7 @@ def decode(body, encoding):
     intent = (state.get("intent") or state.get("task") or "")[:FIELD_CHARS]
     probes = {name: question["probe"].replace("{intent}", intent or "the result") for name, question in questions.items()}
     # OMP's generic line probe does not include the user's intent. Never replace a specific question.
-    query = intent.strip() if probes == {"line": "The most important line in this output is: `"} else ""
+    query = intent.strip() if probes == {"line": LINE_PROBE} else ""
     return items, probes, context_of(state, request.get("source")), query
 
 
@@ -93,6 +93,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             os._exit(0)
         length = int(self.headers.get("Content-Length", 0))
+        if length < 0:
+            self.close_connection = True
+            return self.reply(400, {"error": "bad_request", "message": "Content-Length must be non-negative"})
         if self.path == "/prefer" and self.may_control() and length <= FIELD_CHARS:
             try:
                 self.server.prefer(json.loads(self.rfile.read(length)))
@@ -105,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         try:
             items, probes, context, query = decode(body, self.headers.get("Content-Encoding"))
-        except (ValueError, KeyError, TypeError, AttributeError, OSError, zstandard.ZstdError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, zstandard.ZstdError) as error:
             return self.reply(400, {"error": "bad_request", "message": str(error)})
         self.server.last_used = time.monotonic()
         preferred = self.preferred()
