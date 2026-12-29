@@ -4,7 +4,7 @@
 
 **추천 모델은 `mlx-sunbeam-medium-4bit`입니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
 
-v0.2.0의 Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 기본 모델은 처음 실행할 때 내려받습니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 함께 배포되는 보정 가중치이므로 서버와 같은 폴더에 두세요.
+v0.2.0부터 Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 기본 모델은 처음 실행할 때 내려받습니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 함께 배포되는 보정 가중치이므로 서버와 같은 폴더에 두세요.
 
 공개 Python 패키지 12개의 다중 파일 검색 180건에서, 필요한 근거 줄이 모두 남은 검색은 보정 전 130건에서 질문 단축 후 135건, 추가 점수 보정 후 140건으로 늘었습니다. 최종 출력은 원문 692,866토큰에서 93,832토큰으로 **86.46%** 줄었습니다. 같은 로컬 모델과 omp 19.8.15의 기본 출력 선택기로 비교한 근거 보존 실험이며, 최종 답변 정확도나 omp 본체의 선택기 변경 결과가 아닙니다. 아래 [기존 도구 출력 측정](#실제-도구-출력-비교)은 이전 버전의 별도 표본입니다.
 
