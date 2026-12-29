@@ -1,9 +1,9 @@
 {
   "name": "omp-spotlight-rocm",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Sunbeam Medium 4-bit + LoRA on AMD ROCm for Windows (local only)",
+  "description": "Local Spotlight ranking on Windows with 4-bit Sunbeam Low, Medium and High on AMD ROCm",
   "omp": {
     "extensions": [
       "./index.ts"

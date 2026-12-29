@@ -1,16 +1,16 @@
 # omp-spotlight-mlx
 
-[omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. Apple Silicon에서 [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 MLX와 Metal로 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
+[omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 [Apple Silicon Mac에서는 MLX와 Metal](#mac에서-omp에-연결하기)로, [Windows에서는 AMD ROCm과 HIP](#windows에서-omp에-연결하기)로 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
 
-**추천 모델은 `mlx-sunbeam-medium-4bit`입니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
+**두 플랫폼 모두 Medium 4비트를 권장합니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
 
-v0.2.0부터 Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 기본 모델은 처음 실행할 때 내려받습니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 함께 배포되는 보정 가중치이므로 서버와 같은 폴더에 두세요.
+Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 보정 가중치입니다. 서버와 같은 폴더에 두세요. **Mac은 첫 실행에 기본 모델을 내려받고, Windows는 미리 변환한 모델 파일이 필요합니다.**
 
 공개 Python 패키지 12개의 다중 파일 검색 180건에서, 필요한 근거 줄이 모두 남은 검색은 보정 전 130건에서 질문 단축 후 135건, 추가 점수 보정 후 140건으로 늘었습니다. 최종 출력은 원문 692,866토큰에서 93,832토큰으로 **86.46%** 줄었습니다. 같은 로컬 모델과 omp 19.8.15의 기본 출력 선택기로 비교한 근거 보존 실험이며, 최종 답변 정확도나 omp 본체의 선택기 변경 결과가 아닙니다. 아래 [기존 도구 출력 측정](#실제-도구-출력-비교)은 이전 버전의 별도 표본입니다.
 
 > Sunbeam 원본과 이식한 부분에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다. 비상업적 용도로만 사용하세요. 원본 모델 가중치는 저장소에 포함하지 않습니다.
 
-## 로그 한 개로 실행하기
+## Mac에서 로그 한 개로 실행하기
 
 Apple Silicon Mac과 [uv](https://docs.astral.sh/uv/)가 필요합니다. 저장소의 `.python-version`은 실험에 사용한 Python 3.11을 선택합니다. 다음 명령은 저장소 루트에서 실행합니다. 처음에는 Hugging Face에서 원본 모델 약 5.3GB를 내려받고 4비트 파일을 만듭니다. 다운로드와 변환 시간은 아래 추론 수치에 포함하지 않았습니다.
 
@@ -32,7 +32,7 @@ Sunbeam 1 Tiny (medium) | max_ev=0.7346 | kept 1/3 lines
 
 `--file`에 실제 로그 경로를 넣어도 됩니다. `--effort`는 `low`, `medium`, `high` 중 하나입니다. CLI 기본값은 `high`와 BF16입니다. 위 명령은 Medium과 4비트를 명시합니다. 변환한 파일은 `$XDG_CACHE_HOME/omp-local-spotlight`에 저장하며 기본 경로는 `~/.cache/omp-local-spotlight`입니다.
 
-## omp에서 사용하기
+## Mac에서 omp에 연결하기
 
 확장과 HTTP 서버는 Apple Silicon에서 **Sunbeam 1 Tiny 4비트**만 실행합니다. Low, Medium, High는 같은 체크포인트를 사용합니다. 새 설치에서는 로컬 랭킹이 꺼져 있고 기본값은 Medium입니다. 위의 독립 CLI에서는 BF16과 `--8bit`도 사용할 수 있습니다.
 
@@ -65,7 +65,7 @@ omp plugin doctor
 
 선호 서버 주소를 비워 두면 이 Mac에서 채점합니다. 주소를 지정하면 도구 출력을 해당 서버에 보내고, 연결되지 않으면 이 Mac에서 채점합니다. `/local-spotlight-ranking off`로 로컬 랭킹을 꺼도 omp의 Spotlight Experiment가 켜져 있으면 Stencil을 사용할 수 있습니다.
 
-### HTTP 서버를 따로 확인하기
+### Mac HTTP 서버를 따로 확인하기
 
 확장이 같은 포트에서 서버를 실행 중이면 별도 서버를 시작하지 마세요. 첫 번째 터미널에서 실행합니다.
 
@@ -78,6 +78,86 @@ uv run --frozen server.py --model mlx-sunbeam-medium-4bit
 두 번째 명령은 `arm64`를 출력해야 합니다. `x86_64`라면 Rosetta가 아닌 네이티브 터미널에서 위의 `uv sync`부터 다시 실행하세요.
 
 `ready on http://127.0.0.1:8791/v1/spotlight`가 나오면 다른 터미널에서 `uv run --frozen smoke.py`를 실행합니다. 이 검사는 긴 입력의 정답 순위와 시간 초과 뒤 복구를 확인합니다. CLI는 문서 전체를 한 번에 채점하지만 서버는 긴 입력을 토큰 창으로 나누고 요청 기한을 적용합니다.
+
+## Windows에서 omp에 연결하기
+
+[rocm/](rocm/)은 Windows 11, Radeon RX 9070 XT, Python 3.12.10 x64, ROCm 10.2.0, omp 19.8.16에서 확인했습니다. HIP 커널의 컴파일 대상은 `gfx1201`입니다. 다른 GPU나 SDK 버전은 검증하지 않았습니다. **저장소 루트의 플러그인은 Mac용입니다. Windows에서는 `rocm\plugin`을 연결합니다.**
+
+### 1. 4비트 모델 파일 준비
+
+Windows 서버에는 모델 변환기가 없습니다. 이미 변환한 파일이 없다면 Apple Silicon Mac에서 저장소 루트로 이동해 다음 명령을 실행합니다. 원본을 한 번 받아 세 단계의 캐시를 만들고, PC로 옮길 파일의 위치를 출력합니다.
+
+```sh
+uv run --frozen python - <<'PY'
+from model import fetch
+from sunbeam_mlx import SunbeamScorer
+
+folder = fetch()
+print("checkpoint:", folder)
+for level in ("low", "medium", "high"):
+    scorer = SunbeamScorer(folder, f"mlx-sunbeam-{level}-4bit")
+    print(level, scorer.depth, "layers")
+    del scorer
+PY
+ls -d "${XDG_CACHE_HOME:-$HOME/.cache}"/omp-local-spotlight/sunbeam-v2-*-fit4-g32
+```
+
+아래 경로는 Windows의 `rocm\` 폴더 기준입니다. 캐시가 여러 세대라면 같은 체크포인트로 만든 동일한 해시의 세 폴더를 사용하세요. Hugging Face 캐시에서 복사할 때는 심볼릭 링크가 아니라 실제 파일을 옮기세요.
+
+| Mac에서 가져올 파일 또는 폴더 | Windows 대상 | 모델 ID |
+| --- | --- | --- |
+| `checkpoint:` 경로의 `tokenizer.json`, `sunbeam_heads.safetensors` | `checkpoint\` | 공통 |
+| `sunbeam-v2-…-L10-fit4-g32` | `low-g32\` | `rocm-sunbeam-low-4bit` |
+| `sunbeam-v2-…-L15-fit4-g32` | `medium-g32\` | `rocm-sunbeam-medium-4bit` |
+| `sunbeam-v2-…-L20-fit4-g32` | `high-g32\` | `rocm-sunbeam-high-4bit` |
+
+각 `*-g32` 폴더에 `model.safetensors`, `embed_tokens.weight`, `embed_tokens_per_layer.weight`가 바로 있어야 합니다. **서버는 Medium으로 시작하므로 `medium-g32`는 필수**입니다. Low와 High는 사용할 단계만 추가해도 됩니다. 모델 캐시와 원본 체크포인트는 배포 파일에 포함하지 않습니다.
+
+### 2. Windows 런타임과 플러그인 연결
+
+PowerShell에서 저장소 루트로 이동합니다. 루트의 공통 모듈과 보정 가중치를 Windows 서버 옆에 복사하세요. `rocm\model.py`와 `rocm\server.py`는 Windows 전용이므로 루트 파일로 덮어쓰지 마세요.
+
+```powershell
+Copy-Item .\ranking.py, .\preferred.py, .\spotlight_*.safetensors -Destination .\rocm\
+Set-Location .\rocm
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install numpy safetensors tokenizers zstandard
+```
+
+같은 `.venv`에 AMD의 Windows용 `rocm-sdk-core`, `rocm-sdk-libraries`, `rocm-sdk-device-gfx1201` 휠을 설치하세요. 검증한 세 패키지의 버전은 모두 `10.2.0`입니다. [device.py](rocm/device.py)는 가상환경의 `_rocm_sdk_core\bin`에서 `amdhip64_7.dll`과 `hiprtc0717.dll`을 불러옵니다. 기본 채점 경로에는 PyTorch가 필요하지 않습니다.
+
+다음 명령은 Medium으로 실제 채점을 한 번 수행한 뒤 플러그인을 연결합니다. 마지막 두 명령은 omp의 Spotlight 주소를 이 PC로 지정하고 실험 기능을 켭니다. 기존 Stencil API 키가 있으면 확장은 이를 로컬 키로 덮어쓰지 않습니다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -c "from native_score import Scorer; print(Scorer().score(['connected', 'login failed'], ['What failed?']))"
+omp plugin link "$PWD\plugin"
+omp config set spotlight.url http://127.0.0.1:8791/v1/spotlight
+omp config set spotlight.experiment.enabled true
+```
+
+### 3. 설정 변경과 확인
+
+새 omp 세션에서 `/settings`를 열고 `local spotlight`를 검색합니다. **Tools**에 다음 세 항목이 표시됩니다.
+
+| 설정 | 동작 |
+| --- | --- |
+| Local Spotlight Ranking | 로컬 랭킹을 켜거나 끕니다. `off`는 omp의 Spotlight Experiment를 끄지 않습니다. 실험이 켜져 있으면 다음 세션에서 도구 출력이 Stencil로 전송될 수 있습니다. |
+| Local Spotlight Ranking: Preferred Server | 비워 두면 이 PC에서 채점합니다. 주소를 입력하면 해당 서버로 도구 출력을 보내고, 연결되지 않으면 PC에서 채점합니다. 평문 HTTP는 신뢰하는 네트워크에서만 사용하세요. |
+| Local Spotlight Ranking: Model | Low 10층, Medium 15층, High 20층 중 선택합니다. 보정 헤드와 LoRA는 Medium에만 적용합니다. |
+
+```text
+/local-spotlight-ranking on
+/local-spotlight-ranking rocm-sunbeam-medium-4bit
+/local-spotlight-ranking status
+```
+
+Windows에서는 위 표의 모델 ID와 Mac의 `mlx-sunbeam-…-4bit` 명령을 모두 받습니다. `status`에서 선택한 모델과 실제 서버의 모델을 비교하세요. `from next session`이 보이면 omp를 다시 시작합니다. 설치 후에도 항목이 보이지 않으면 `omp plugin list`에서 `omp-spotlight-rocm`이 활성화됐는지 확인하세요.
+
+서버는 `127.0.0.1:8791`에서만 수신하며 여러 세션이 공유합니다. 채점과 설정 변경에는 로컬 인증이 필요합니다. 시작할 때 서버가 없으면 확장이 실행합니다. 약 12초 동안 사용하지 않으면 문서와 응답 캐시를 비우고, 45초 뒤에는 GPU 워커를 종료합니다. 다음 요청에 다시 준비합니다.
+
+### Windows 검증 결과
+
+위 PC에서 기존 Medium과 모델 선택 기능을 추가한 Medium을 같은 도구 출력 80건으로 비교했습니다. **줄 점수 14,420개와 입력 토큰 수가 모두 일치**했습니다. 이 결과는 Windows 버전 간 비교입니다. Mac과 Windows의 Low·High를 각각 4건씩 비교했을 때 8건 모두 1위 줄과 입력 토큰 수가 같았지만 점수에는 차이가 있었습니다. 아래 Mac 벤치마크와는 다른 표본입니다.
 
 ## 실제 도구 출력 비교
 
@@ -193,7 +273,7 @@ M5 Pro에서 파일 3개를 검색한 결과 218줄과 별도의 새 입력을 �
 | [Sunbeam High 4비트, 그룹 64](bench/results/model-mlx-sunbeam-high-4bit.json) | 91.38% | 359.33ms |
 | [Sunbeam Medium 4비트, 그룹 32, 단일 문서 워커](bench/results/sunbeam-original-g32-queue-headroom-quality.json) | 92.20% | 237.61ms |
 
-위 표는 같은 161개 평가 입력을 사용한 과거 실험 기록입니다. 현재 선택할 수 있는 모델 목록은 [omp에서 사용하기](#omp에서-사용하기)에 있습니다. 모델별 질문 형식과 실행 경로가 달라 시간 차이를 양자화만의 효과로 해석할 수 없습니다. 마지막 행은 품질 검증 실행의 시간이며 위의 워커 속도 전용 실행과 구분했습니다.
+위 표는 같은 161개 평가 입력을 사용한 과거 실험 기록입니다. 현재 모델 ID는 [Mac](#mac에서-omp에-연결하기)과 [Windows](#windows에서-omp에-연결하기) 설치 안내에서 확인하세요. 모델별 질문 형식과 실행 경로가 달라 시간 차이를 양자화만의 효과로 해석할 수 없습니다. 마지막 행은 품질 검증 실행의 시간이며 위의 워커 속도 전용 실행과 구분했습니다.
 
 [최종 품질 검증](bench/results/sunbeam-original-g32-queue-headroom-quality.json)에서 표준 161건은 92.20%, JS·TS·검색·JSON·오류 로그 160건은 80.44%였습니다. 최적화 전의 **같은 그룹 32 모델**과 비교하면 321건 모두 1위와 Recall이 같았습니다. 최대 점수 차이는 `2.98e-7`이었습니다. BF16 원본과 모든 점수가 같다는 뜻은 아닙니다.
 
@@ -247,6 +327,6 @@ PY
 ## 출처와 라이선스
 
 - dbc-hbin이 직접 작성한 코드에는 [MIT 라이선스](LICENSE)가 적용됩니다. 아래의 Sunbeam 이식 코드와 파생물은 제외합니다.
-- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
+- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX와 ROCm으로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
 - 원본 확장과 로컬 서버의 출처 및 MIT 고지는 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)에 있습니다.
 - 모델 구조는 [MLX LM의 Gemma 4 구현](https://github.com/ml-explore/mlx-lm/blob/v0.32.2/mlx_lm/models/gemma4_text.py)을, 융합 커널의 열 배치는 [ippon의 qgemm](https://github.com/sqwishai/ippon/blob/2d6e588d3ec4677a62c30a3bff6d24ccea5debf5/src/ippon/kernels/qgemm.py)을 참고했습니다.
