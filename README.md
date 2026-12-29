@@ -1,8 +1,10 @@
-# omp-spotlight-mlx
+# omp-spotlight
 
 [omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 [Apple Silicon Mac에서는 MLX와 Metal](#mac에서-omp에-연결하기)로, [Windows에서는 AMD ROCm과 HIP](#windows에서-omp에-연결하기)로 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
 
 **두 플랫폼 모두 Medium 4비트를 권장합니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
+
+저장소 이름은 `omp-spotlight`입니다. `omp plugin list`에는 Mac에서 `omp-spotlight-mlx`, Windows에서 `omp-spotlight-rocm`으로 표시됩니다. 기존 설치는 이름 변경 때문에 다시 연결할 필요가 없습니다.
 
 Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 보정 가중치입니다. 서버와 같은 폴더에 두세요. **Mac은 첫 실행에 기본 모델을 내려받고, Windows는 미리 변환한 모델 파일이 필요합니다.**
 
@@ -301,7 +303,7 @@ M5 Pro에서 파일 3개를 검색한 결과 218줄과 별도의 새 입력을 �
 
 ## 결과 확인과 재실행
 
-기존 Windows용 RaceIQ 비교 도구와 구형 모델 차트 생성기는 [이전 버전의 bench 디렉터리](https://github.com/dbc-hbin/omp-spotlight-mlx/tree/928c98cc112c60dfa444ebfb1fc0cc715ca054f1/bench)에 있습니다. 실험 입력과 결과, 그래프는 현재 `bench/`에도 남아 있습니다.
+기존 Windows용 RaceIQ 비교 도구와 구형 모델 차트 생성기는 [이전 버전의 bench 디렉터리](https://github.com/dbc-hbin/omp-spotlight/tree/928c98cc112c60dfa444ebfb1fc0cc715ca054f1/bench)에 있습니다. 실험 입력과 결과, 그래프는 현재 `bench/`에도 남아 있습니다.
 
 이전 단일 문서 실험의 시간과 메모리, 워커와 추론 모듈의 SHA-256을 확인하려면 측정 당시 커밋이 있는 Git 저장소에서 아래 명령을 실행합니다. 현재 파일을 바꾸거나 가중치를 다운로드하지 않습니다.
 
