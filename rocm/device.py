@@ -1,31 +1,37 @@
-"""HIP layers and measured VRAM arena. Independent of PyTorch."""
+"""Shared native dispatch and measured VRAM arena. Independent of PyTorch."""
 
 import ctypes as ct
 import os
 import sys
 from pathlib import Path
 
-os.environ.update(
-    GPU_RESOURCE_CACHE_SIZE="0",
-    GPU_MAX_RESOURCE_CACHE_SIZE="0",
-    GPU_MAX_SUBALLOC_SIZE="0",
-    GPU_MAX_HW_QUEUES="2",
-    GPU_MAX_SDMA_QUEUES="1",
-    GPU_STAGING_BUFFER_SIZE="1",
-    HIP_INITIAL_DM_SIZE="1048576",
-    OPENBLAS_NUM_THREADS="1",
-)
+from backend import BACKEND
+
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+if BACKEND == "rocm":
+    os.environ.update(
+        GPU_RESOURCE_CACHE_SIZE="0",
+        GPU_MAX_RESOURCE_CACHE_SIZE="0",
+        GPU_MAX_SUBALLOC_SIZE="0",
+        GPU_MAX_HW_QUEUES="2",
+        GPU_MAX_SDMA_QUEUES="1",
+        GPU_STAGING_BUFFER_SIZE="1",
+        HIP_INITIAL_DM_SIZE="1048576",
+    )
 import numpy as np
 
 P, I, ref = ct.c_void_p, ct.c_int, ct.byref
-sdk = Path(sys.prefix) / "Lib/site-packages"
-_BIN = sdk / "_rocm_sdk_core/bin"
-_LIB = sdk / "_rocm_sdk_libraries/bin"
-_dirs = [os.add_dll_directory(str(d)) for d in (_BIN, _LIB)]
-os.environ["PATH"] = os.pathsep.join((str(_BIN), str(_LIB), os.environ["PATH"]))
-os.environ["HIP_PATH"] = str(_BIN.parent)
 root = Path(__file__).resolve().parent
-hip = ct.CDLL(str(_BIN / "amdhip64_7.dll"))
+if BACKEND == "cuda":
+    from cuda_driver import CudaDriver
+else:
+    sdk = Path(sys.prefix) / "Lib/site-packages"
+    _BIN = sdk / "_rocm_sdk_core/bin"
+    _LIB = sdk / "_rocm_sdk_libraries/bin"
+    _dirs = [os.add_dll_directory(str(d)) for d in (_BIN, _LIB)]
+    os.environ["PATH"] = os.pathsep.join((str(_BIN), str(_LIB), os.environ["PATH"]))
+    os.environ["HIP_PATH"] = str(_BIN.parent)
+    hip = ct.CDLL(str(_BIN / "amdhip64_7.dll"))
 
 
 class HipError(RuntimeError):
@@ -67,26 +73,59 @@ def _compile() -> ct.Array[ct.c_char]:
             _check(rtc.hiprtcDestroyProgram(ct.byref(program)), "hiprtcDestroyProgram")
 
 
-class GPU:
+class _HipDriver:
+    address = P
+    host_flags = 2
+    check = staticmethod(_check)
+
     def __init__(self):
         _check(hip.hipSetDevice(0), "device")
-        self.functions = {}
         self.module = P()
         _check(hip.hipModuleLoadData(ref(self.module), _compile()), "module")
+        self.get_function = hip.hipModuleGetFunction
+        self.launch_kernel = hip.hipModuleLaunchKernel
+        self.host_alloc = hip.hipHostMalloc
+        self.mem_alloc = hip.hipMalloc
+        self.mem_free = hip.hipFree
+        self.event_create = hip.hipEventCreateWithFlags
+        self.record = hip.hipEventRecord
+        self.wait_event = hip.hipStreamWaitEvent
+        self.stream_create = hip.hipStreamCreateWithFlags
+        self.stream_destroy = hip.hipStreamDestroy
+        self.stream_sync = hip.hipStreamSynchronize
+
+    @staticmethod
+    def h2d_async(dst, src, size, stream):
+        return hip.hipMemcpyAsync(P(dst), P(src), size, 1, stream)
+
+    @staticmethod
+    def d2h_async(dst, src, size, stream):
+        return hip.hipMemcpyAsync(P(dst), P(src), size, 2, stream)
+
+    @staticmethod
+    def d2h(dst, src, size):
+        return hip.hipMemcpy(P(dst), P(src), size, 2)
+
+
+class GPU:
+    def __init__(self):
+        self.driver = CudaDriver() if BACKEND == "cuda" else _HipDriver()
+        self.check = self.driver.check
+        self.functions = {}
         self.stream = P()
         self.dma = P()
         self.done, self.filled = [], []
         for group in (self.done, self.filled):
             for _ in range(2):
                 event = P()
-                _check(hip.hipEventCreateWithFlags(ref(event), 2), "event")
+                self.check(self.driver.event_create(ref(event), 2), "event")
                 group.append(event)
         self.io = P()
-        _check(hip.hipHostMalloc(ref(self.io), 88 << 20, 2), "cache transfer")
+        self.check(self.driver.host_alloc(ref(self.io), 88 << 20, self.driver.host_flags), "cache transfer")
         self.io_start = 0
         self.pending = []
         self.input_mem = P()
-        _check(hip.hipHostMalloc(ref(self.input_mem), 40 << 20, 2), "input transfer")
+        self.check(self.driver.host_alloc(ref(self.input_mem), 40 << 20, self.driver.host_flags), "input transfer")
         self.cpu_offset = 0
         self.offset = self.peak = 0
         self.base = self.size = self.reserved = 0
@@ -103,30 +142,30 @@ class GPU:
         if mib > 188:
             self.trim()
         elif not self.dma.value:
-            _check(hip.hipStreamCreateWithFlags(ref(self.dma), 1), "dma stream")
+            self.check(self.driver.stream_create(ref(self.dma), 1), "dma stream")
         self.size = mib << 20
         self.reserved = max(self.reserved, self.size)
-        buf = P()
-        _check(hip.hipMalloc(ref(buf), self.size), "arena")
+        buf = self.driver.address()
+        self.check(self.driver.mem_alloc(ref(buf), self.size), "arena")
         self.base, self.offset, self.peak = buf.value, 0, 0
 
     def release(self):
         if self.base:
             self.finish_kv()
             if self.dma.value:
-                _check(hip.hipStreamSynchronize(self.dma), "wait")
-            _check(hip.hipFree(P(self.base)), "release arena")
+                self.check(self.driver.stream_sync(self.dma), "wait")
+            self.check(self.driver.mem_free(self.driver.address(self.base)), "release arena")
             self.base = self.offset = 0
 
     def trim(self):
         if self.dma.value:
-            _check(hip.hipStreamDestroy(self.dma), "release DMA stream")
+            self.check(self.driver.stream_destroy(self.dma), "release DMA stream")
             self.dma = P()
 
     def enqueue(self, block, ptr, slot):
-        _check(hip.hipStreamWaitEvent(self.dma, self.done[slot], 0), "wait for buffer")
-        _check(hip.hipMemcpyAsync(P(ptr), P(block.data), block.size, 1, self.dma), "prefetch")
-        _check(hip.hipEventRecord(self.filled[slot], self.dma), "record transfer")
+        self.check(self.driver.wait_event(self.dma, self.done[slot], 0), "wait for buffer")
+        self.check(self.driver.h2d_async(ptr, block.data, block.size, self.dma), "prefetch")
+        self.check(self.driver.record(self.filled[slot], self.dma), "record transfer")
 
     def pipeline(self, layers, dual):
         dual = dual and bool(self.dma.value)
@@ -138,23 +177,23 @@ class GPU:
             return
         # Both buffers can alias embedding scratch just used on the compute stream.
         for event in self.done:
-            _check(hip.hipEventRecord(event, self.stream), "release input scratch")
+            self.check(self.driver.record(event, self.stream), "release input scratch")
         self.enqueue(layers[0], start, 0)
         for i, block in enumerate(layers):
             slot = i & 1
             nxt = 1 - slot
-            _check(hip.hipStreamWaitEvent(self.stream, self.filled[slot], 0), "wait for layer")
+            self.check(self.driver.wait_event(self.stream, self.filled[slot], 0), "wait for layer")
             if i + 1 < len(layers):
                 self.enqueue(layers[i + 1], start + nxt * width, nxt)
             yield i, {k: start + slot * width + v for k, v in block.offsets.items()}
-            _check(hip.hipEventRecord(self.done[slot], self.stream), "release layer")
+            self.check(self.driver.record(self.done[slot], self.stream), "release layer")
 
     def download_later(self, src, shape, dtype=np.uint16):
         out = np.empty(shape, dtype=dtype)
         if self.io_start + out.nbytes > 88 << 20:
             raise MemoryError("KV staging")
         addr = self.io.value + self.io_start
-        _check(hip.hipMemcpyAsync(P(addr), P(src), out.nbytes, 2, self.stream), "download KV")
+        self.check(self.driver.d2h_async(addr, src, out.nbytes, self.stream), "download KV")
         self.io_start += out.nbytes
         self.pending.append((out, addr))
         return out
@@ -191,24 +230,24 @@ class GPU:
 
     def download(self, addr, shape, dtype=np.uint16):
         x = np.empty(shape, dtype)
-        _check(hip.hipMemcpy(P(x.ctypes.data), P(addr), x.nbytes, 2), "download")
+        self.check(self.driver.d2h(x.ctypes.data, addr, x.nbytes), "download")
         return x
 
     def sync(self):
-        _check(hip.hipStreamSynchronize(self.stream), "sync")
+        self.check(self.driver.stream_sync(self.stream), "sync")
 
     def func(self, name):
         if name in self.functions:
             return self.functions[name]
         fn = P()
-        _check(hip.hipModuleGetFunction(ref(fn), self.module, name.encode()), name)
+        self.check(self.driver.get_function(ref(fn), self.driver.module, name.encode()), name)
         self.functions[name] = fn
         return fn
 
     def launch(self, name, blocks, threads, *args):
         count = len(args)
         # Pop, not get: ctypes can release the GIL during dispatch. A concurrent
-        # or reentrant call needs its own frame until HIP has copied the values.
+        # or reentrant call needs its own frame until the driver has copied the values.
         frame = self.frames.pop(count, None)
         if frame is None:
             slots = tuple(ct.c_void_p() for _ in args)
@@ -218,7 +257,7 @@ class GPU:
             slots, params = frame
 
         for slot, arg in zip(slots, args):
-            # HIP copies the declared argument size. On little-endian x64 the
+            # The driver copies the declared argument size. On little-endian x64 the
             # low four bytes also encode signed c_int values, e.g. mask -1.
             if isinstance(arg, int):
                 slot.value = arg
@@ -227,18 +266,18 @@ class GPU:
             else:
                 raise TypeError(f"{name}: expected device address or c_int, got {type(arg).__name__}")
 
-        status = hip.hipModuleLaunchKernel(
+        status = self.driver.launch_kernel(
             self.func(name), int(blocks), 1, 1, int(threads), 1, 1, 0, self.stream, params, None
         )
         self.frames[count] = frame
-        _check(status, name)
+        self.check(status, name)
 
     def send(self, dst, src, n):
-        _check(hip.hipMemcpyAsync(P(dst), P(src), int(n), 1, self.stream), "send")
+        self.check(self.driver.h2d_async(dst, src, int(n), self.stream), "send")
 
     def pinned(self, arr):
         ptr = P()
-        _check(hip.hipHostMalloc(ref(ptr), arr.nbytes, 2), "hostMalloc")
+        self.check(self.driver.host_alloc(ref(ptr), arr.nbytes, self.driver.host_flags), "hostMalloc")
         ct.memmove(ptr, arr.ctypes.data, arr.nbytes)
         self.pins.append(ptr)
         return ptr.value
@@ -249,4 +288,4 @@ class GPU:
         source = self.io.value + self.io_start
         self.io_start += x.nbytes
         ct.memmove(source, x.ctypes.data, x.nbytes)
-        _check(hip.hipMemcpyAsync(P(ptr), P(source), x.nbytes, 1, self.stream), "load cache")
+        self.check(self.driver.h2d_async(ptr, source, x.nbytes, self.stream), "load cache")

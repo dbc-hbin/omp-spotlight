@@ -19,12 +19,13 @@ from urllib.parse import quote
 import zstandard
 
 import gpu_worker
+from backend import BACKEND
 from model import SUNBEAM
 from preferred import FORWARDED, Preferred
 from ranking import FIELD_CHARS, LINE_PROBE, context_of
 
 MAX_BODY = 32 * 1024**2
-DEPTHS = {f'rocm-sunbeam-{level}-4bit': depth for level, depth in (('low', 10), ('medium', 15), ('high', 20))}
+EFFORTS = {'low': 10, 'medium': 15, 'high': 20}
 
 
 def decode(body, encoding):
@@ -192,8 +193,13 @@ class Server(ThreadingHTTPServer):
     pool = None
     parked = False
     last = None
-    model = 'rocm-sunbeam-medium-4bit'
     preferred = None
+
+    def __init__(self, address, handler, *, backend=BACKEND):
+        self.backend = backend
+        self.depths = {f'{backend}-sunbeam-{level}-4bit': depth for level, depth in EFFORTS.items()}
+        self.model = f'{backend}-sunbeam-medium-4bit'
+        super().__init__(address, handler)
 
     def handle_error(self, request, client_address):
         # A short-lived OMP process can reset a keepalive socket on Windows.
@@ -202,9 +208,9 @@ class Server(ThreadingHTTPServer):
 
     def issue_key(self):
         # Per-server bearer, never a cloud credential. Publish only after binding.
-        directory = Path(os.environ['LOCALAPPDATA']) / 'omp-spotlight-rocm'
+        directory = Path(os.environ['LOCALAPPDATA']) / f'omp-spotlight-{self.backend}'
         directory.mkdir(exist_ok=True)
-        key = 'local-rocm-' + secrets.token_urlsafe(32)
+        key = f'local-{self.backend}-' + secrets.token_urlsafe(32)
         self.authorization = 'Bearer ' + key
         path = directory / f'{self.server_port}.key'
         temporary = path.with_suffix(f'.{os.getpid()}.tmp')
@@ -213,8 +219,8 @@ class Server(ThreadingHTTPServer):
         temporary.replace(path)
 
     def configure(self, model, address):
-        if model not in DEPTHS:
-            raise ValueError('unsupported ROCm model')
+        if model not in self.depths:
+            raise ValueError(f'unsupported {self.backend} model')
         if address and (not address.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in address) or '@' in address):
             raise ValueError('expected a server address without credentials or whitespace')
         preferred = Preferred(address, 8791) if address else None
@@ -240,7 +246,7 @@ class Server(ThreadingHTTPServer):
             self.pool.shutdown()
         self.recent = {}
         self.pool = ProcessPoolExecutor(max_workers=1)
-        self.prepared = self.pool.submit(gpu_worker.prepare, self.log, DEPTHS[model or self.model])
+        self.prepared = self.pool.submit(gpu_worker.prepare, self.log, self.depths[model or self.model])
         self.last = None
         self.parked = False
 
@@ -257,7 +263,7 @@ class Server(ThreadingHTTPServer):
         self.ready.set()
 
     def prewarm(self):
-        # Overlap ROCm context recreation with OMP's model turn. Repeated
+        # Overlap GPU context recreation with OMP's model turn. Repeated
         # health checks must not prevent genuinely idle workers from expiring.
         if not self.slot.acquire(False):
             return
@@ -290,9 +296,11 @@ class Server(ThreadingHTTPServer):
             self.slot.release()
 
 
-def main(port, log):
-    # Bind before starting HIP so concurrent OMP startups share one GPU worker.
-    with Server(('127.0.0.1', port), Handler) as server:
+def main(port, log, backend=BACKEND):
+    # The WMI launcher does not inherit the OMP shell's environment. Spawned
+    # workers must select the same driver as the server, including after idle.
+    os.environ['OMP_SPOTLIGHT_BACKEND'] = backend
+    with Server(('127.0.0.1', port), Handler, backend=backend) as server:
         server.issue_key()
         server.ready = threading.Event()
         server.slot = threading.Lock()
@@ -311,9 +319,10 @@ def main(port, log):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
+    parser.add_argument('--backend', choices=('rocm', 'cuda'), default=BACKEND)
     parser.add_argument('--port', type=int, default=8791)
     parser.add_argument('--log', action='store_true')
     options = parser.parse_args()
     if options.log:
         sys.stdout = sys.stderr = Path(__file__).with_name('server.log').open('a', encoding='utf-8', buffering=1)
-    main(options.port, options.log)
+    main(options.port, options.log, options.backend)

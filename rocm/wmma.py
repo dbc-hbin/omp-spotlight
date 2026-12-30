@@ -1,4 +1,4 @@
-"""Launch a packed G32 projection on gfx1201 without a dense weight buffer."""
+"""Launch a packed G32 projection without a dense weight buffer."""
 
 from ctypes import c_int
 from typing import Protocol

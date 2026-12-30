@@ -1,4 +1,4 @@
-"""Attention and packed linear projections for gfx1201. BF16 storage, FP32 reductions."""
+"""Attention and packed linear projections. BF16 storage, FP32 reductions."""
 
 import json
 from pathlib import Path
@@ -15,6 +15,12 @@ class Block:
         parts = []
         size = 0
         for name, arr in chunks.items():
+            # A two-byte layer scalar can precede a vectorized G32 plane.
+            # Align the in-memory transfer without changing checkpoint offsets.
+            padding = -size % 16
+            if padding:
+                parts.append(bytes(padding))
+                size += padding
             layout[name] = size
             parts.append(arr)
             size += len(arr)

@@ -1,6 +1,7 @@
 // Append after native.hip and wmma.hip. Each 128x128 block shares both
 // operands across 8 waves, retaining the original order of 16-wide WMMA dots.
 namespace att {
+#ifndef SPOTLIGHT_CUDA
 template<bool PV>
 __device__ __forceinline__ void panel_product(
         const Frag* __restrict__ a, const Frag* __restrict__ b, bf16* __restrict__ out,
@@ -75,6 +76,7 @@ extern "C" __global__ __launch_bounds__(256) void NAME( \
 PANEL(panel_qk, false)
 PANEL(panel_pv, true)
 #undef PANEL
+#endif
 
 // A masked element participates as -inf exactly where post_mask used to
 // overwrite it. Preserve the 256-way stripe and both reduction trees.

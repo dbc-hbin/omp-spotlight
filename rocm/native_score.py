@@ -1,4 +1,4 @@
-"""Local Sunbeam G32 with native ROCm work buffers and CPU document cache."""
+"""Local Sunbeam G32 with native GPU work buffers and CPU document cache."""
 
 import hashlib
 import time

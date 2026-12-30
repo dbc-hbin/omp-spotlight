@@ -1,9 +1,11 @@
 // Append to native.hip. One tile has at most 32 content tokens x 8 heads.
 namespace features {
-using Frag = short __attribute__((ext_vector_type(8)));
-using Acc = float __attribute__((ext_vector_type(8)));
 struct Normal { float lse, mean; };
 struct Token { float high, centered, raw; };
+
+#ifndef SPOTLIGHT_CUDA
+using Frag = short __attribute__((ext_vector_type(8)));
+using Acc = float __attribute__((ext_vector_type(8)));
 
 // One wave computes 32 query/head rows x 32 keys. Both inputs use the
 // same octet order as g32_small; do not round the resulting logits to BF16.
@@ -31,6 +33,7 @@ extern "C" __global__ __launch_bounds__(32) void feature_logits(
     if (row+16 < rows) { out[pos+2*pitch] = c; out[pos+2*pitch+2] = d; }
 }
 
+#endif
 extern "C" __global__ __launch_bounds__(256) void feature_norm(
     const float* logits, Normal* norm, int pitch, int doc, int past) {
     __shared__ float maxima[8], sums[8], means[8];
@@ -91,10 +94,10 @@ extern "C" __global__ __launch_bounds__(256) void feature_lines(
     }
     #pragma unroll
     for (int d = 16; d; d >>= 1) {
-        high = fmaxf(high, __shfl_xor(high, d, 32));
-        centered = fmaxf(centered, __shfl_xor(centered, d, 32));
-        sum += __shfl_xor(sum, d, 32);
-        raw = fmaxf(raw, __shfl_xor(raw, d, 32));
+        high = fmaxf(high, warp_xor(high, d));
+        centered = fmaxf(centered, warp_xor(centered, d));
+        sum += warp_xor(sum, d);
+        raw = fmaxf(raw, warp_xor(raw, d));
     }
     if (!lane) {
         float* row = out + line*32 + head;

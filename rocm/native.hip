@@ -1,4 +1,4 @@
-// Header-free HIPRTC source for gfx1201 (wave32).
+// Shared header-free HIPRTC and NVRTC kernels. Each reduction uses a full warp.
 using bf16 = unsigned short;
 
 __device__ __forceinline__ float widen(bf16 value) {
@@ -9,6 +9,35 @@ __device__ __forceinline__ bf16 narrow(float value) {
     unsigned bits = __float_as_uint(value);
     if ((bits & 0x7fffffffU) > 0x7f800000U) return 0x7fc0;
     return (bits + 0x7fffU + ((bits >> 16) & 1U)) >> 16;
+}
+
+#ifdef SPOTLIGHT_CUDA
+__device__ __forceinline__ unsigned load_pair(const bf16* p) {
+    return *reinterpret_cast<const unsigned*>(p);
+}
+
+__device__ __forceinline__ void store_pair(bf16* p, float x, float y) {
+    *reinterpret_cast<unsigned*>(p) = unsigned(narrow(x)) | (unsigned(narrow(y)) << 16);
+}
+
+// A lane owns two columns of rows lane/4 and lane/4+8. Both input
+// fragments pack adjacent K values; the accumulator stays FP32 across K.
+__device__ __forceinline__ void mma_bf16(
+        float (&sum)[4], unsigned a0, unsigned a1, unsigned a2, unsigned a3,
+        unsigned b0, unsigned b1) {
+    asm("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+        : "+f"(sum[0]), "+f"(sum[1]), "+f"(sum[2]), "+f"(sum[3])
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+#endif
+
+__device__ __forceinline__ float warp_xor(float x, int d) {
+#ifdef SPOTLIGHT_CUDA
+    return __shfl_xor_sync(0xffffffffu, x, d, 32);
+#else
+    return __shfl_xor(x, d, 32);
+#endif
 }
 
 template<bool Maximum>
@@ -23,13 +52,13 @@ __device__ __forceinline__ float reduce(float x, float* scratch) {
     int lane = threadIdx.x & 31;
     #pragma unroll
     for (int d = 16; d; d >>= 1)
-        x = combine<Maximum>(x, __shfl_xor(x, d, 32));
+        x = combine<Maximum>(x, warp_xor(x, d));
     if (lane == 0) scratch[threadIdx.x / 32] = x;
     __syncthreads();
     x = scratch[lane % (Threads / 32)];
     #pragma unroll
     for (int d = Threads / 64; d; d >>= 1)
-        x = combine<Maximum>(x, __shfl_xor(x, d, 32));
+        x = combine<Maximum>(x, warp_xor(x, d));
     return x;
 }
 
@@ -78,10 +107,10 @@ extern "C" __global__ void unpack32(const unsigned* data, bf16* output, int word
     const float scale = widen(params[col / 4]);
     const float bias = widen(params[words / 4 + col / 4]);
     unsigned codes = base[col];
-    using Vec = unsigned short __attribute__((ext_vector_type(8)));
+    struct alignas(16) Vec { bf16 v[8]; };
     Vec result;
     #pragma unroll
-    for (int j=0; j<8; ++j) result[j] = narrow(float((codes >> (j*4)) & 15) * scale + bias);
+    for (int j=0; j<8; ++j) result.v[j] = narrow(float((codes >> (j*4)) & 15) * scale + bias);
     reinterpret_cast<Vec*>(output)[t] = result;
 }
 
@@ -98,7 +127,9 @@ extern "C" __global__ void rms(const bf16* x, const bf16* w, bf16* y, int width,
         s+=a*a;
     }
     float inv=rsqrtf(reduce<false,256>(s,sums)/width+1.e-6f);
-    for(int j=0;j*256+threadIdx.x<width;j++) {
+    #pragma unroll
+    for(int j=0;j<6;j++) {
+        if (j*256+threadIdx.x>=width) continue;
         int pos=i+j*256;
         bf16 b=narrow((vals[j]*inv)*(w?widen(w[j*256+threadIdx.x]):1));
         if(residual) b=narrow(widen(b)+widen(residual[pos]));
@@ -147,6 +178,7 @@ extern "C" __global__ void delta(bf16* out,const bf16* x,const float* a,const fl
 // All eight Q heads share K and V. Blocks of 16 positions by 64 keys;
 // causal bands use a common slab of up to 640 keys per 128 prompt positions.
 namespace att {
+#ifndef SPOTLIGHT_CUDA
 using Frag = short __attribute__((ext_vector_type(8)));
 using Acc = float __attribute__((ext_vector_type(8)));
 __device__ __forceinline__ Acc dot(Frag w,Frag x,Acc a){
@@ -182,6 +214,7 @@ extern "C" __global__ void product(const bf16* a,const bf16* b,bf16* out,
     if(r+lane<m){store(out+offset,y0);store(out+offset+16,y1);}
     if(r+lane+16<m){store(out+offset+16*n,y2);store(out+offset+16*n+16,y3);}
 }
+#endif
 extern "C" __global__ void transpose(const bf16* v,bf16* out,int rows,int stride,int dim,int pad){
     __shared__ bf16 sm[32][34];
     int x=blockIdx.x%(dim/32)*32,y=blockIdx.x/(dim/32)*32;

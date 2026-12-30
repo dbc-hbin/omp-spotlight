@@ -1,4 +1,4 @@
-"""One ROCm context per active burst. Standby loads CPU libraries only."""
+"""One GPU context per active burst. Standby loads CPU libraries only."""
 
 import os
 import sys
@@ -6,6 +6,7 @@ import time
 from functools import cache
 from pathlib import Path
 
+from backend import BACKEND
 from ranking import score_search, search_documents
 
 
@@ -29,7 +30,7 @@ def scorer():
 
 def warm():
     scorer().score(["warm", "up"], ["ready?"])
-    print("ready HIP gfx1201", flush=True)
+    print("ready CUDA" if BACKEND == "cuda" else "ready HIP gfx1201", flush=True)
 
 
 def park():

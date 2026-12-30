@@ -1,4 +1,4 @@
-"""Native HIP Sunbeam with streamed G32 decoder layers."""
+"""Native GPU Sunbeam with streamed G32 decoder layers."""
 
 from pathlib import Path
 

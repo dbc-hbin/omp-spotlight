@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
@@ -12,18 +12,32 @@ const endpoint = `${origin}/v1/spotlight`;
 const command = 'local-spotlight-ranking';
 const sessionUrl = Symbol.for('omp-local-spotlight.session-url');
 const root = dirname(realpathSync(import.meta.dir));
-const defaultModel = 'rocm-sunbeam-medium-4bit';
-const options = ['low', 'medium', 'high'].map(level => ({
-    value: `rocm-sunbeam-${level}-4bit`, label: `Sunbeam 1 Tiny ${level}`,
-    description: 'ROCm, 4-bit. Noncommercial use only (CC BY-NC-SA 4.0)',
+function selectBackend() {
+    const requested = process.env.OMP_SPOTLIGHT_BACKEND;
+    if (requested !== undefined) {
+        if (requested !== 'rocm' && requested !== 'cuda') throw new TypeError('OMP_SPOTLIGHT_BACKEND must be rocm or cuda');
+        return requested;
+    }
+    const system = process.env.SystemRoot;
+    const hip = join(root, '.venv', 'Lib', 'site-packages', '_rocm_sdk_core', 'bin', 'amdhip64_7.dll');
+    return system && !existsSync(hip) && existsSync(join(system, 'System32', 'nvcuda.dll')) ? 'cuda' : 'rocm';
+}
+
+const backend = selectBackend();
+const deviceLabel = backend === 'cuda' ? 'NVIDIA CUDA' : 'AMD ROCm';
+const defaultModel = `${backend}-sunbeam-medium-4bit`;
+const levels = ['low', 'medium', 'high'];
+const options = levels.map(level => ({
+    value: `${backend}-sunbeam-${level}-4bit`, label: `Sunbeam 1 Tiny ${level}`,
+    description: `${deviceLabel}, 4-bit. Noncommercial use only (CC BY-NC-SA 4.0)`,
 }));
 const models = options.map(option => option.value);
-const actions = ['on', 'off', 'status', ...models, ...models.map(id => id.replace(/^rocm-/, 'mlx-'))];
-const localKey = /^local-rocm-[A-Za-z0-9_-]{43}$/;
+const actions = ['on', 'off', 'status', ...models, ...levels.map(level => `mlx-sunbeam-${level}-4bit`)];
+const localKey = new RegExp(`^local-${backend}-[A-Za-z0-9_-]{43}$`);
 
 type Config = { readonly model: string; readonly preferred: string };
 function canonical(value: string) {
-    const id = value.replace(/^mlx-/, 'rocm-');
+    const id = value.replace(/^(?:mlx|rocm|cuda)-/, `${backend}-`);
     return models.includes(id) ? id : undefined;
 }
 
@@ -38,7 +52,7 @@ function toolSetting(spec: Parameters<typeof register>[0]) {
 function serviceKey() {
     const dir = process.env.LOCALAPPDATA;
     if (!dir) throw new TypeError('LOCALAPPDATA is not set');
-    const key = readFileSync(join(dir, 'omp-spotlight-rocm', '8791.key'), 'ascii').trim();
+    const key = readFileSync(join(dir, `omp-spotlight-${backend}`, '8791.key'), 'ascii').trim();
     if (!localKey.test(key)) throw new TypeError('Invalid local Spotlight service key');
     return key;
 }
@@ -61,7 +75,7 @@ async function state(key?: string) {
     }
     await response.body?.cancel();
     const model = response.headers.get('x-model');
-    if (!model || !models.includes(model)) throw new TypeError('Another service owns port 8791');
+    if (!model || !models.includes(model)) throw new TypeError(`Port 8791 is not serving ${deviceLabel}. Stop the other server before switching backends.`);
     if (response.status !== 204 && response.status !== 503) throw new TypeError(`Unexpected Spotlight response: ${response.status}`);
     return { ready: response.status === 204, model, servedBy: response.headers.get('x-served-by'),
         preferred: decodeURIComponent(response.headers.get('x-preferred') ?? '') };
@@ -87,7 +101,7 @@ async function ensure() {
         if (!process.env.SystemRoot) throw new TypeError('SystemRoot is not set');
         const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
         await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command',
-            "$ErrorActionPreference='Stop'; $r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CurrentDirectory=$PWD.Path;CommandLine=([string][char]34+(Join-Path $PWD.Path '.venv\\Scripts\\pythonw.exe')+[char]34+' -B server.py --log')}; exit $r.ReturnValue"],
+            `$ErrorActionPreference='Stop'; $r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CurrentDirectory=$PWD.Path;CommandLine=([string][char]34+(Join-Path $PWD.Path '.venv\\Scripts\\pythonw.exe')+[char]34+' -B server.py --log --backend ${backend}')}; exit $r.ReturnValue`],
             { cwd: root, windowsHide: true, timeout: 15000 });
     }
     const end = Date.now() + 60000;
@@ -108,7 +122,7 @@ export default function spotlight(pi: ExtensionAPI) {
     const enabled = toolSetting({
         id: `${command}.enabled`, type: 'boolean', default: url.get(settings) === endpoint && experiment.get(settings) === true,
         ui: { tab: 'tools', label: 'Local Spotlight Ranking',
-            description: 'Rank tool output with Sunbeam on AMD ROCm. All sessions share one server. Turning this off does not disable the Spotlight Experiment in OMP.' },
+            description: `Rank tool output with Sunbeam on ${deviceLabel}. All sessions share one server. Turning this off does not disable the Spotlight Experiment in OMP.` },
     });
     const preferred = toolSetting({
         id: `${command}.preferredUrl`, type: 'string', default: '',
@@ -145,7 +159,7 @@ export default function spotlight(pi: ExtensionAPI) {
         if (!on || Reflect.get(globalThis, sessionUrl) !== endpoint) release();
         if (on && process.env.STENCIL_API_KEY && !localKey.test(process.env.STENCIL_API_KEY)) {
             if (Reflect.get(globalThis, sessionUrl) === endpoint) process.env.PI_SPOTLIGHT_EXPERIMENT = '0';
-            throw new TypeError('An existing Stencil API key is set. The ROCm plugin will not replace it.');
+            throw new TypeError('An existing Stencil API key is set. The local plugin will not replace it.');
         }
         if (persist) url.set(settings, target);
         if (on) process.env.PI_SPOTLIGHT_EXPERIMENT = '1';
@@ -173,17 +187,18 @@ export default function spotlight(pi: ExtensionAPI) {
         lastOn = on;
         const mine = ++revision;
         const show = (detail: string) => ctx.hasUI && ctx.ui.setStatus('local-spotlight', `spotlight-ranking: ${detail}`);
-        const fail = (error: unknown) => {
+        const fail = (error: Error) => {
             if (mine !== revision) return;
             failedRevision = mine;
             show('failed');
-            if (ctx.hasUI) ctx.ui.notify(`Local Spotlight Ranking: ${String(error)}`, 'error');
-            else console.error('Spotlight ROCm:', error);
+            if (ctx.hasUI) ctx.ui.notify(`Local Spotlight Ranking: ${error.message}`, 'error');
+            else console.error(`Spotlight ${deviceLabel}:`, error);
         };
         let mode: string;
         try {
             mode = route(on, changed || explicit);
         } catch (error) {
+            if (!(error instanceof Error)) throw error;
             fail(error);
             return Promise.resolve();
         }
@@ -233,7 +248,7 @@ export default function spotlight(pi: ExtensionAPI) {
         getArgumentCompletions: prefix => actions.filter(value => value.startsWith(prefix)).map(value => ({ value, label: value })),
         handler: async (args, ctx) => {
             const action = args.trim().toLowerCase() || 'status';
-            const selected = canonical(action);
+            const selected = actions.includes(action) ? canonical(action) : undefined;
             if (action === 'on' || action === 'off' || selected) {
                 if (selected) model.set(settings, selected);
                 else enabled.set(settings, action === 'on');
@@ -249,7 +264,8 @@ export default function spotlight(pi: ExtensionAPI) {
                     const actual = server ? `${server.ready ? 'ready' : 'loading'} (${server.model}; preferred: ${server.preferred || 'none'})${server.servedBy ? ` via ${server.servedBy}` : ''}` : 'not running';
                     ctx.ui.notify(`Local Spotlight Ranking is ${isOn() ? 'on' : 'off'}${waiting ? ' (from next session)' : ''} with ${config.model}; preferred: ${config.preferred || 'none'}; server ${actual}.`, 'info');
                 } catch (error) {
-                    ctx.ui.notify(`Local Spotlight Ranking: ${String(error)}`, 'error');
+                    if (!(error instanceof Error)) throw error;
+                    ctx.ui.notify(`Local Spotlight Ranking: ${error.message}`, 'error');
                 }
             } else ctx.ui.notify(`Usage: /${command} on|off|status|MODEL, where MODEL is ${models.join(', ')}`, 'warning');
         },

@@ -1,10 +1,10 @@
 # omp-spotlight
 
-[omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 [Apple Silicon Mac에서는 MLX와 Metal](#mac에서-omp에-연결하기)로, [Windows에서는 AMD ROCm과 HIP](#windows에서-omp에-연결하기)로 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
+[omp](https://omp.sh)가 파일, 검색 결과, 테스트 로그를 줄일 때 질문에 필요한 줄을 찾는 로컬 랭커입니다. [Apple Silicon Mac](#mac에서-omp에-연결하기)에서는 MLX와 Metal로, [Windows](#windows에서-omp에-연결하기)에서는 AMD ROCm 또는 NVIDIA CUDA로 [Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny)를 실행합니다. 문장을 생성하지 않고 입력 순서대로 줄마다 점수를 돌려줍니다.
 
 **두 플랫폼 모두 Medium 4비트를 권장합니다.** 여러 파일을 검색하면 조건에 따라 파일별로 채점하고, 같은 파일에 다시 질문하면 문서 계산을 재사용합니다. 어떤 줄을 최종적으로 보여 줄지는 omp가 결정합니다.
 
-저장소 이름은 `omp-spotlight`입니다. `omp plugin list`에는 Mac에서 `omp-spotlight-mlx`, Windows에서 `omp-spotlight-rocm`으로 표시됩니다. 기존 설치는 이름 변경 때문에 다시 연결할 필요가 없습니다.
+`omp plugin list`에는 Mac에서 `omp-spotlight-mlx`, Windows에서 `omp-spotlight-rocm`으로 표시됩니다. **CUDA도 같은 Windows 플러그인을 사용합니다.** NVIDIA GPU에서는 아직 실제 채점과 성능을 검증하지 않았습니다.
 
 Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 보정 가중치입니다. 서버와 같은 폴더에 두세요. **Mac은 첫 실행에 기본 모델을 내려받고, Windows는 미리 변환한 모델 파일이 필요합니다.**
 
@@ -83,7 +83,14 @@ uv run --frozen server.py --model mlx-sunbeam-medium-4bit
 
 ## Windows에서 omp에 연결하기
 
-[rocm/](rocm/)은 Windows 11, Radeon RX 9070 XT, Python 3.12.10 x64, ROCm 10.2.0, omp 19.8.16에서 확인했습니다. HIP 커널의 컴파일 대상은 `gfx1201`입니다. 다른 GPU나 SDK 버전은 검증하지 않았습니다. **저장소 루트의 플러그인은 Mac용입니다. Windows에서는 `rocm\plugin`을 연결합니다.**
+Windows에서는 GPU 제조사와 관계없이 [rocm/](rocm/)의 서버와 `rocm\plugin`을 사용합니다. 저장소 루트의 플러그인은 Mac용입니다.
+
+| GPU | 실행 조건 | 검증 범위 |
+| --- | --- | --- |
+| AMD ROCm | HIP 커널 대상 `gfx1201` | Windows 11, Radeon RX 9070 XT, ROCm 10.2.0, Python 3.12.10 x64, omp 19.8.16에서 실측 |
+| NVIDIA CUDA (실험적) | Compute Capability 8.0 이상, 64비트 Python, NVIDIA 드라이버와 NVRTC | SM80·SM90용 PTX 오프라인 컴파일. Windows GPU 실행은 미검증 |
+
+두 경로는 같은 G32 4비트 모델 팩과 채점 헤드, Medium LoRA, 문서 캐시를 사용합니다. 기존 ROCm 팩을 CUDA용으로 다시 변환할 필요는 없습니다.
 
 ### 1. 4비트 모델 파일 준비
 
@@ -106,12 +113,12 @@ ls -d "${XDG_CACHE_HOME:-$HOME/.cache}"/omp-local-spotlight/sunbeam-v2-*-fit4-g3
 
 아래 경로는 Windows의 `rocm\` 폴더 기준입니다. 캐시가 여러 세대라면 같은 체크포인트로 만든 동일한 해시의 세 폴더를 사용하세요. Hugging Face 캐시에서 복사할 때는 심볼릭 링크가 아니라 실제 파일을 옮기세요.
 
-| Mac에서 가져올 파일 또는 폴더 | Windows 대상 | 모델 ID |
-| --- | --- | --- |
-| `checkpoint:` 경로의 `tokenizer.json`, `sunbeam_heads.safetensors` | `checkpoint\` | 공통 |
-| `sunbeam-v2-…-L10-fit4-g32` | `low-g32\` | `rocm-sunbeam-low-4bit` |
-| `sunbeam-v2-…-L15-fit4-g32` | `medium-g32\` | `rocm-sunbeam-medium-4bit` |
-| `sunbeam-v2-…-L20-fit4-g32` | `high-g32\` | `rocm-sunbeam-high-4bit` |
+| Mac에서 가져올 파일 또는 폴더 | Windows 대상 | AMD 모델 ID | NVIDIA 모델 ID |
+| --- | --- | --- | --- |
+| `checkpoint:` 경로의 `tokenizer.json`, `sunbeam_heads.safetensors` | `checkpoint\` | 공통 | 공통 |
+| `sunbeam-v2-…-L10-fit4-g32` | `low-g32\` | `rocm-sunbeam-low-4bit` | `cuda-sunbeam-low-4bit` |
+| `sunbeam-v2-…-L15-fit4-g32` | `medium-g32\` | `rocm-sunbeam-medium-4bit` | `cuda-sunbeam-medium-4bit` |
+| `sunbeam-v2-…-L20-fit4-g32` | `high-g32\` | `rocm-sunbeam-high-4bit` | `cuda-sunbeam-high-4bit` |
 
 각 `*-g32` 폴더에 `model.safetensors`, `embed_tokens.weight`, `embed_tokens_per_layer.weight`가 바로 있어야 합니다. **서버는 Medium으로 시작하므로 `medium-g32`는 필수**입니다. Low와 High는 사용할 단계만 추가해도 됩니다. 모델 캐시와 원본 체크포인트는 배포 파일에 포함하지 않습니다.
 
@@ -126,7 +133,22 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install numpy safetensors tokenizers zstandard
 ```
 
-같은 `.venv`에 AMD의 Windows용 `rocm-sdk-core`, `rocm-sdk-libraries`, `rocm-sdk-device-gfx1201` 휠을 설치하세요. 검증한 세 패키지의 버전은 모두 `10.2.0`입니다. [device.py](rocm/device.py)는 가상환경의 `_rocm_sdk_core\bin`에서 `amdhip64_7.dll`과 `hiprtc0717.dll`을 불러옵니다. 기본 채점 경로에는 PyTorch가 필요하지 않습니다.
+이제 GPU에 맞는 런타임 **하나**를 준비하세요. 두 경로 모두 PyTorch가 필요하지 않습니다.
+
+**NVIDIA CUDA**: NVIDIA 드라이버를 설치한 뒤 아래 명령을 실행합니다. `CUDA_PATH`가 NVRTC를 포함한 CUDA Toolkit을 가리킨다면 첫 줄은 생략할 수 있습니다. [CUDA 드라이버 코드](rocm/cuda_driver.py)는 Toolkit의 `bin`, `bin\x64`, 가상환경의 `nvidia\cuda_nvrtc\bin` 순으로 NVRTC를 찾습니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install nvidia-cuda-nvrtc-cu12
+$env:OMP_SPOTLIGHT_BACKEND = "cuda"
+```
+
+**AMD ROCm**: 같은 `.venv`에 AMD의 Windows용 `rocm-sdk-core`, `rocm-sdk-libraries`, `rocm-sdk-device-gfx1201` 휠을 설치하세요. 검증한 세 패키지의 버전은 모두 `10.2.0`입니다. [device.py](rocm/device.py)는 가상환경의 `_rocm_sdk_core\bin`에서 `amdhip64_7.dll`과 `hiprtc0717.dll`을 불러옵니다.
+
+```powershell
+$env:OMP_SPOTLIGHT_BACKEND = "rocm"
+```
+
+환경 변수는 현재 PowerShell과 여기서 시작한 omp에 적용됩니다. 지정하지 않으면 가상환경에 `amdhip64_7.dll`이 있을 때 ROCm을 우선합니다. 이 파일이 없고 Windows `System32`에 `nvcuda.dll`이 있으면 CUDA를 선택합니다. 두 드라이버가 모두 없으면 기본값인 ROCm으로 시작하려다 실패합니다.
 
 다음 명령은 Medium으로 실제 채점을 한 번 수행한 뒤 플러그인을 연결합니다. 마지막 두 명령은 omp의 Spotlight 주소를 이 PC로 지정하고 실험 기능을 켭니다. 기존 Stencil API 키가 있으면 확장은 이를 로컬 키로 덮어쓰지 않습니다.
 
@@ -147,19 +169,25 @@ omp config set spotlight.experiment.enabled true
 | Local Spotlight Ranking: Preferred Server | 비워 두면 이 PC에서 채점합니다. 주소를 입력하면 해당 서버로 도구 출력을 보내고, 연결되지 않으면 PC에서 채점합니다. 평문 HTTP는 신뢰하는 네트워크에서만 사용하세요. |
 | Local Spotlight Ranking: Model | Low 10층, Medium 15층, High 20층 중 선택합니다. 보정 헤드와 LoRA는 Medium에만 적용합니다. |
 
+NVIDIA에서 Medium을 선택하는 예입니다. AMD에서는 `rocm-sunbeam-medium-4bit`를 사용하세요.
+
 ```text
 /local-spotlight-ranking on
-/local-spotlight-ranking rocm-sunbeam-medium-4bit
+/local-spotlight-ranking cuda-sunbeam-medium-4bit
 /local-spotlight-ranking status
 ```
 
-Windows에서는 위 표의 모델 ID와 Mac의 `mlx-sunbeam-…-4bit` 명령을 모두 받습니다. `status`에서 선택한 모델과 실제 서버의 모델을 비교하세요. `from next session`이 보이면 omp를 다시 시작합니다. 설치 후에도 항목이 보이지 않으면 `omp plugin list`에서 `omp-spotlight-rocm`이 활성화됐는지 확인하세요.
+모델 명령은 **현재 백엔드에서** Low·Medium·High를 선택합니다. Mac의 `mlx-sunbeam-…-4bit` 명령도 같은 단계로 해석합니다. `status`에서 선택한 모델과 실제 서버 모델을 비교하세요. `from next session`이 보이면 omp를 다시 시작합니다. 설정 항목이 보이지 않으면 `omp plugin list`에서 `omp-spotlight-rocm`이 활성화됐는지 확인하세요.
+
+GPU 백엔드를 바꾸려면 공유 서버를 쓰는 다른 세션의 작업을 먼저 마치세요. 기존 세션에서 `/local-spotlight-ranking off`로 서버를 종료하고, PowerShell에서 `OMP_SPOTLIGHT_BACKEND`를 변경한 후 새 omp 세션에서 `on`을 실행합니다. 서버를 직접 실행할 때는 `.\.venv\Scripts\python.exe -B server.py --backend cuda` 또는 `--backend rocm`을 사용합니다. 두 서버를 같은 포트에 동시에 실행할 수 없습니다.
 
 서버는 `127.0.0.1:8791`에서만 수신하며 여러 세션이 공유합니다. 채점과 설정 변경에는 로컬 인증이 필요합니다. 시작할 때 서버가 없으면 확장이 실행합니다. 약 12초 동안 사용하지 않으면 문서와 응답 캐시를 비우고, 45초 뒤에는 GPU 워커를 종료합니다. 다음 요청에 다시 준비합니다.
 
 ### Windows 검증 결과
 
-위 PC에서 기존 Medium과 모델 선택 기능을 추가한 Medium을 같은 도구 출력 80건으로 비교했습니다. **줄 점수 14,420개와 입력 토큰 수가 모두 일치**했습니다. 이 결과는 Windows 버전 간 비교입니다. Mac과 Windows의 Low·High를 각각 4건씩 비교했을 때 8건 모두 1위 줄과 입력 토큰 수가 같았지만 점수에는 차이가 있었습니다. 아래 Mac 벤치마크와는 다른 표본입니다.
+**CUDA**: CUDA 12.8 헤더와 Clang으로 SM80·SM90용 PTX를 생성했습니다. 두 대상 모두 26개 커널의 이름과 인수 너비가 HIP 경로와 일치했습니다. Windows NVRTC 실행, 실제 채점 결과, 속도, VRAM 사용량은 아직 검증하지 않았습니다.
+
+**ROCm**: Radeon RX 9070 XT에서 모델 선택 기능 추가 전후의 Medium을 같은 도구 출력 80건으로 비교했습니다. **줄 점수 14,420개와 입력 토큰 수가 모두 일치**했습니다. Mac과 이 PC의 Low·High를 각각 4건씩 비교했을 때 8건 모두 1위 줄과 입력 토큰 수가 같았지만 점수에는 차이가 있었습니다. 이 수치는 CUDA 이식 전의 측정값이며 아래 Mac 벤치마크와는 다른 표본입니다.
 
 ## 실제 도구 출력 비교
 
@@ -329,6 +357,6 @@ PY
 ## 출처와 라이선스
 
 - dbc-hbin이 직접 작성한 코드에는 [MIT 라이선스](LICENSE)가 적용됩니다. 아래의 Sunbeam 이식 코드와 파생물은 제외합니다.
-- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX와 ROCm으로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
+- [Alexander Nicholson의 Sunbeam 1 Tiny](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/tree/a6d6fd088b6dd351fcf74deec42318e86d4e2c72)와 [원본 추론 코드](https://huggingface.co/alexandernicholson/sunbeam-1-tiny/blob/a6d6fd088b6dd351fcf74deec42318e86d4e2c72/inference.py)를 MLX, ROCm, CUDA로 이식했습니다. 모델, 이식 코드와 파생물에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다.
 - 원본 확장과 로컬 서버의 출처 및 MIT 고지는 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)에 있습니다.
 - 모델 구조는 [MLX LM의 Gemma 4 구현](https://github.com/ml-explore/mlx-lm/blob/v0.32.2/mlx_lm/models/gemma4_text.py)을, 융합 커널의 열 배치는 [ippon의 qgemm](https://github.com/sqwishai/ippon/blob/2d6e588d3ec4677a62c30a3bff6d24ccea5debf5/src/ippon/kernels/qgemm.py)을 참고했습니다.
