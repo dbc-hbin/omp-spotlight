@@ -1,0 +1,208 @@
+{
+  "runtime": "OMP 19.9.1 ExtensionRunner.emitContext, Bun 1.4.4, Apple M5 Pro, live loopback Medium G32",
+  "design": "72 previously evaluated public OpenHands prefixes in distinct repos. Alternating AB/BA with fixed 53% per-session message budgets. Native SDK Spotlight + installed v0.6.0 Recall vs opt-in Adaptive context extension with Recall. No disk artifacts on either arm. No recorded commands executed.",
+  "measurement": "Each first measurement starts after runner setup. Native includes planning and applying its in-memory shake delta, then the Recall hook. Adaptive includes live ranking, planning, one Python worker startup, and Recall in the context hook. Repeat = same outgoing messages passed to the same runner, with no additional HTTP or Recall inference. No answer generation. p95 = nearest rank.",
+  "position": "Exact whole line in original tool step, confirmed unique in that step. Labels read only during grading.",
+  "input_sha256": "609a9570ef7d58feeea5ab219844090b266f12b61b34eef9cdb69cc32b7fc4c6",
+  "labels_sha256": "84d081af3d8fda6014f7c87c2e0e3e16d177cc66446f9ac8d00e20dd7e99106a",
+  "sources": {
+    "adaptive/extension.ts": "42196d906284c8069680931a2b7934edc2c8eccab4b3c5ed9051f0a1f7d852e2",
+    "adaptive/index.ts": "bd3b6c25483911ced78482432124ee6485a8b33b72da82dccced9af938c92199",
+    "adaptive/local.ts": "21a28814c9a7b54bf4569d04b8202a45b45bb4a9a7ef3a828df14a0aabd4ea34",
+    "adaptive/messages.ts": "76f5066af7b3beb76c1513673b97cf775cb35a966c2e50ca542d5938326fc82e",
+    "recall/index.ts": "08d76a567b0667ffc336c1b31170466005a889dc87d2dad35ec838dc938a7bae"
+  },
+  "sessions": 72,
+  "positions": 577,
+  "before": 1916849,
+  "orders": {
+    "AB": 36,
+    "BA": 36
+  },
+  "native": {
+    "hits": 480,
+    "complete": 62,
+    "fit": 72,
+    "tokens": 939820,
+    "changed_non_tool_messages": 108,
+    "recall_calls": 72,
+    "changed_tools": 1088,
+    "ms": {
+      "first": {
+        "min": 199.22,
+        "p50": 1059.972,
+        "p95": 1782.989,
+        "max": 2208.466
+      },
+      "repeated": {
+        "min": 0.178,
+        "p50": 0.332,
+        "p95": 0.572,
+        "max": 0.629
+      },
+      "rank": {
+        "min": 84.33,
+        "p50": 942.09,
+        "p95": 1670.548,
+        "max": 2083.935
+      },
+      "hook": {
+        "min": 69.171,
+        "p50": 109.435,
+        "p95": 129.036,
+        "max": 219.695
+      }
+    },
+    "first_by_order_ms": {
+      "AB": {
+        "min": 403.733,
+        "p50": 1037.381,
+        "p95": 1931.811,
+        "max": 2208.466
+      },
+      "BA": {
+        "min": 199.22,
+        "p50": 1083.933,
+        "p95": 1673.6,
+        "max": 1848.9
+      }
+    },
+    "first_minus_http_ms": {
+      "min": 74.139,
+      "p50": 115.034,
+      "p95": 135.366,
+      "max": 232.324
+    }
+  },
+  "adaptive": {
+    "hits": 577,
+    "complete": 72,
+    "fit": 72,
+    "tokens": 888242,
+    "changed_non_tool_messages": 0,
+    "recall_calls": 72,
+    "changed_tools": 2366,
+    "ms": {
+      "first": {
+        "min": 356.633,
+        "p50": 1241.206,
+        "p95": 2041.66,
+        "max": 2415.084
+      },
+      "repeated": {
+        "min": 0.732,
+        "p50": 2.317,
+        "p95": 6.191,
+        "max": 8.455
+      },
+      "rank": {
+        "min": 121.479,
+        "p50": 937.586,
+        "p95": 1691.794,
+        "max": 2091.494
+      },
+      "hook": {
+        "min": 356.633,
+        "p50": 1241.205,
+        "p95": 2041.66,
+        "max": 2415.084
+      }
+    },
+    "first_by_order_ms": {
+      "AB": {
+        "min": 356.633,
+        "p50": 1233.682,
+        "p95": 2274.068,
+        "max": 2415.084
+      },
+      "BA": {
+        "min": 449.271,
+        "p50": 1252.951,
+        "p95": 1855.834,
+        "max": 2086.158
+      }
+    },
+    "first_minus_http_ms": {
+      "min": 235.154,
+      "p50": 303.411,
+      "p95": 381.74,
+      "max": 593.328
+    }
+  },
+  "paired": {
+    "gains": 97,
+    "losses": 0,
+    "more_tokens": 22,
+    "less_tokens": 50,
+    "token_reduction_pct": 5.4881,
+    "first_delta_ms": {
+      "min": -397.023,
+      "p50": 203.786,
+      "p95": 624.011,
+      "max": 703.864
+    }
+  },
+  "memory": {
+    "device": "Apple M5 Pro",
+    "seconds": 166.71894625003915,
+    "max_pressure": 1,
+    "swapout_delta": 0,
+    "samples": 1599
+  },
+  "baseline_version": "0.6.0 (898aba70e)",
+  "model_revision": "beca7e2c048ef754d98fb52f5bd0ee8a30d81e88",
+  "observations": {
+    "paired_request_hash_matches": 72,
+    "live_rank_calls": 144,
+    "additional_rank_or_recall_calls_on_repeat": 0,
+    "cache_hit_rate_on_real_conversations": "not measured",
+    "preliminary_run": "Discarded after request parity failed on empty command strings. The corrected full run used all 72 cases and required equal request hashes."
+  },
+  "first_pass_optimization": {
+    "comparison": "Separate matched run of the original Adaptive extension (A) and split CPU preparation (B). Same live OMP runner, model, inputs, budgets and measurement boundary as above. This is not a comparison with native Spotlight.",
+    "design": "Four blocks of 18 unique sessions, AB/BA/AB/BA. Single-window documents distributed across blocks to reduce KV reuse. A ran its frozen TypeScript with byte-identical release Python files on native storage to avoid timing the checkout filesystem. Same interpreter, live server and model pack for both. The server was already up; this is not process cold-start time.",
+    "checks": {
+      "matched_request_hashes": 72,
+      "identical_serialized_contexts": 72,
+      "unchanged_original_sessions_per_arm": 72,
+      "live_rank_calls_per_arm": 72,
+      "recall_calls_per_arm": 72,
+      "repeat_inferences": 0,
+      "matched_evidence_positions_per_arm": 577,
+      "sessions_within_target_per_arm": 72,
+      "tokens_per_arm": 888242,
+      "max_memory_pressure": 1,
+      "swapout_pages": 0,
+      "pressure_samples": 1725
+    },
+    "original_ms": {
+      "first": { "min": 452.256, "p50": 1248.144, "p95": 1897.995, "max": 2504.205 },
+      "repeated": { "min": 0.76, "p50": 2.205, "p95": 6.324, "max": 8.499 },
+      "rank": { "min": 202.208, "p50": 931.032, "p95": 1574.003, "max": 2079.793 },
+      "first_minus_http": { "min": 235.432, "p50": 300.374, "p95": 424.412, "max": 593.376 }
+    },
+    "optimized_ms": {
+      "first": { "min": 320.958, "p50": 1134.514, "p95": 1831.93, "max": 2383.27 },
+      "repeated": { "min": 0.719, "p50": 2.202, "p95": 6.326, "max": 8.786 },
+      "rank": { "min": 175.518, "p50": 966.679, "p95": 1647.074, "max": 2189.626 },
+      "first_minus_http": { "min": 127.854, "p50": 170.33, "p95": 205.595, "max": 302.209 }
+    },
+    "paired": {
+      "faster_first_passes": 72,
+      "median_first_pass_saving_ms": 110.622,
+      "bootstrap_95pct_median_saving_ms": [103.977, 122.578],
+      "median_ranking_slowdown_ms": 21.623,
+      "median_repeat_slowdown_ms": 0.014,
+      "recall_process_starts": { "original": 3, "optimized": 2 },
+      "median_saving_without_either_recall_start_ms": 109.246,
+      "pairs_without_either_recall_start": 68
+    },
+    "optimized_sources": {
+      "adaptive/index.ts": "96dbf0fb8ce807ff8998e8aecb471d1fd6d96750589e99233fdffde9f929505a",
+      "adaptive/worker.py": "45a92da33c66107b42511cf482960fdfee140045c51141714ade988803b8caf4",
+      "adaptive/source.py": "0c4d673fd74d620c2e8438c31ea4d4d4308e30a720b0638a4b52b435d906b33b",
+      "adaptive/policy.py": "6228c525a4d712fe274b3a392940a1987e4dc5511c0e3da6e72d7dc7b9eedb79"
+    },
+    "ordered_context_digests_sha256": "ad724cc585223ed6816d6f2e2618cb0da7dcda1ce9cd060976a2e7aac8d79b9e"
+  }
+}

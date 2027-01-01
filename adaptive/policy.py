@@ -166,12 +166,14 @@ class Adaptive:
         steps: list[dict],
         plan: dict,
         scores: list[list[float]],
+        *,
+        source_design: list[np.ndarray] | None = None,
     ) -> Allocation:
         """Return final adaptive line priorities and token cap."""
         target = plan['target']
         paths = [source(step) for step in steps]
         protocols = {step['tool'] for step, path in zip(steps, paths, strict=True) if path}
-        x = self.source_model.predict(task, steps)
+        x = self.source_model.predict(task, steps, source_design)
         peer = self.regions.peer(steps, plan, scores, [z[:, :6] for z in x])
         texts, charge = features(steps)
         if protocols != {'str_replace_editor'}:

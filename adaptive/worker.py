@@ -22,13 +22,39 @@ def main() -> None:
     import mlx.core as mx
 
     from adaptive.policy import Adaptive
+    from adaptive.source import SourceModel
+
+    model_dir = Path(sys.argv[1])
+    split = sys.argv[2:] == ["--split"]
+    if sys.argv[2:] and not split:
+        raise SystemExit("Usage: worker.py MODEL_DIR [--split]")
+    if not _normal_pressure():
+        raise SystemExit("Adaptive requires Metal and normal memory pressure")
+
+    weights = load_weights(model_dir / "adaptive" / "weights.json")
+    source_design = None
+    if split:
+        line = sys.stdin.readline()
+        if not line:
+            return
+        prefix = json.loads(line)
+        task, steps = prefix["task"], prefix["steps"]
+        source_design = SourceModel.prepare(task, steps)
+        ranked = sys.stdin.readline()
+        if not ranked:
+            return
+        data = json.loads(ranked)
+    else:
+        data = json.load(sys.stdin)
+        task, steps = data["task"], data["steps"]
 
     if not _normal_pressure() or not mx.metal.is_available() or mx.default_device() != mx.gpu:
         raise SystemExit("Adaptive requires Metal and normal memory pressure")
     mx.set_cache_limit(32 << 20)
-    weights = load_weights(Path(sys.argv[1]) / "adaptive" / "weights.json")
-    data = json.load(sys.stdin)
-    result = Adaptive(weights).plan(data["task"], data["steps"], data["plan"], data["scores"])
+    result = Adaptive(weights).plan(
+        task, steps, data["plan"], data["scores"],
+        source_design=source_design,
+    )
     json.dump(result, sys.stdout, allow_nan=False, separators=(",", ":"))
 
 

@@ -14,6 +14,8 @@ import mlx.nn as nn
 from sunbeam_gates import gate_up, gated, tile_factors
 from sunbeam_readout import Readout, query_attention
 
+TILE_PREFILL_ABOVE = 3500
+
 
 @dataclass(frozen=True, slots=True)
 class TinyConfig:
@@ -227,7 +229,7 @@ class TinyModel(nn.Module):
     def hidden_states(self, batch: list[tuple[mx.array, Readout]], *, pipeline: bool):
         """Run one document or independent probes of it, binding each layer once."""
         ids, first = batch[0]
-        tiled = first.prefill and ids.size > 3500
+        tiled = first.prefill and ids.size > TILE_PREFILL_ABOVE
         # Shared-KV blocks in High have double-width FFNs. Keep their tighter
         # budget, and let long documents overlap work within each tiled FFN.
         ahead = (pipeline and first.prefill and not tiled and not self.layers[-2].double_wide

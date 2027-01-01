@@ -1,4 +1,4 @@
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer, type SessionMessageEntry } from "@oh-my-pi/pi-agent-core";
 import type { ContextEvent, ExtensionAPI, SessionEntry } from "@oh-my-pi/pi-coding-agent";
 import { nativeScores, type WindowsWorker } from "./native";
 import { select, type Source } from "./select";
@@ -63,8 +63,8 @@ function indexBranch(branch: readonly SessionEntry[], visible: ReadonlyMap<strin
 	return { inputs, edits };
 }
 
-function sources(branch: readonly SessionEntry[], visible: Map<string, Note>, tokenizer: Tokenizer) {
-	const { inputs, edits } = indexBranch(branch, visible, tokenizer);
+function sources(branch: readonly SessionEntry[], visible: Map<string, Note>, tokenizer: Tokenizer,
+	{ inputs, edits } = indexBranch(branch, visible, tokenizer)) {
 	const documents: Source[] = [];
 	const bases = new Map<string, Result>();
 	const changes = new Map<string, Result["content"]>();
@@ -169,6 +169,33 @@ export default function recall(pi: ExtensionAPI) {
 	registerRecall(pi);
 }
 
+function recallBudget() {
+	const bytes = Math.min(768, Number(process.env.OMP_RECALL_MAX_BYTES ?? 768));
+	return Number.isSafeInteger(bytes) && bytes >= 2 ? bytes : 0;
+}
+
+/** Use the actual in-memory SDK replacements as evidence, without writing a session delta. */
+export function recallProjection(
+	{ original, compacted }: { readonly original: readonly SessionMessageEntry[]; readonly compacted: readonly SessionMessageEntry[] },
+	query: string, tokenizer: Tokenizer,
+) {
+	const budget = recallBudget();
+	if (!budget) return;
+	const visible = new Map<string, Note>();
+	const edits: ReturnType<typeof indexBranch>["edits"] = new Map();
+	for (const [i, entry] of compacted.entries()) {
+		const current = entry.message;
+		const source = original[i];
+		if (!trimmed(current) || source.id !== entry.id || source.message.role !== "toolResult" ||
+			source.message.toolCallId !== current.toolCallId) continue;
+		visible.set(current.toolCallId, current);
+		edits.set(entry.id, { call: current.toolCallId, shown: current.content[0].text, callDebt: 0 });
+	}
+	if (!visible.size) return;
+	const { inputs } = indexBranch(original, visible, tokenizer);
+	return project(query.trim().slice(-3000), sources(original, visible, tokenizer, { inputs, edits }), budget, tokenizer);
+}
+
 export function registerRecall(pi: ExtensionAPI, worker?: WindowsWorker) {
 	if (worker) registerOutput(pi, { active: worker.active, score: input => nativeScores(input, worker) });
 	// Only one projection per extension instance. Never share conversation material between sessions.
@@ -185,8 +212,8 @@ export function registerRecall(pi: ExtensionAPI, worker?: WindowsWorker) {
 		if (!query) return;
 		const tools = messages.filter(trimmed);
 		if (!tools.length) return;
-		const budget = Math.min(768, Number(process.env.OMP_RECALL_MAX_BYTES ?? 768));
-		if (!Number.isSafeInteger(budget) || budget < 2) return;
+		const budget = recallBudget();
+		if (!budget) return;
 		const manager = ctx.sessionManager;
 		const leaf = manager.getLeafId();
 		const session = manager.getSessionId();

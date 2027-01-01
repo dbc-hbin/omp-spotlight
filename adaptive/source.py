@@ -16,11 +16,22 @@ class SourceModel:
         self.domain = {k: mx.array(v, dtype=mx.float32) for k, v in weights["domain"].items()}
         mx.eval(self.line, self.tail, self.guard, self.domain)
 
-    def predict(self, task: str, steps: list[dict]) -> list[np.ndarray]:
+    @staticmethod
+    def prepare(task: str, steps: list[dict]) -> list[np.ndarray]:
+        """Compute the shared CPU design before the ranked request arrives."""
+        return _design(task, steps) if steps else []
+
+    def predict(
+        self,
+        task: str,
+        steps: list[dict],
+        blocks: list[np.ndarray] | None = None,
+    ) -> list[np.ndarray]:
         """Return one (n_lines, 8) float32 numpy matrix per step."""
         if not steps:
             return []
-        blocks = _design(task, steps)
+        if blocks is None:
+            blocks = self.prepare(task, steps)
         x = np.vstack(blocks)
         f = self.line
         p = self.tail

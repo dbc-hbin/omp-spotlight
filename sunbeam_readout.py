@@ -51,6 +51,7 @@ class Readout:
     features: list[mx.array] = field(default_factory=list)
     head_groups: int = 1
     adapters: Mapping[str, mx.array] | None = None
+    share_keys: bool = False
 
     @property
     def prefill(self) -> bool:
@@ -75,6 +76,12 @@ class Readout:
         if self.head_groups == 1:
             self.features.append(line_features(q, k, self.layout, prefix=prefix))
             return
+        # Every head tile projects the same keys in FP32. Keep one conversion
+        # local to this readout; never expand the cached BF16 document itself.
+        if self.share_keys:
+            k = k.astype(mx.float32)
+            if prefix is not None:
+                prefix = prefix.astype(mx.float32)
         tiles = []
         for heads in mx.split(q, self.head_groups, axis=1):
             tile = line_features(heads, k, self.layout, prefix=prefix, groups=self.head_groups)

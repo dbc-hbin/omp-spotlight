@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 354" width="560" height="354" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="18" fill="#1f2328">
+  <title id="title">Adaptive retains more source positions with fewer context tokens</title>
+  <desc id="desc">On 72 held-out sessions, Native G32 retained 480 of 577 source positions and used 942,307 total context tokens. Adaptive retained all 577 source positions and used 876,438 total context tokens. The retention scale ends at 577; the token scale ends at 1,000,000. Both start at zero.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { fill: #f0f6fc }
+      rect[fill="#ffffff"] { fill: #161b22 }
+      rect[fill="#64748b"] { fill: #94a3b8 }
+      rect[fill="#0f766e"] { fill: #2dd4bf }
+      text[fill] { fill: #c9d1d9 }
+      path { stroke: #59636e }
+    }
+  </style>
+  <rect width="560" height="354" rx="8" fill="#ffffff"/>
+
+  <text x="20" y="31" font-size="21" font-weight="600">Adaptive kept 97 more lines with 6.99% fewer tokens</text>
+  <text x="20" y="56" font-size="18" fill="#57606a">Exact source positions retained · higher is better</text>
+
+  <text x="120" y="89" text-anchor="end">Native G32</text>
+  <rect x="130" y="70" width="237.088" height="26" rx="3" fill="#64748b"/>
+  <text x="537" y="89" text-anchor="end">480 / 577</text>
+
+  <text x="120" y="128" text-anchor="end">Adaptive</text>
+  <rect x="130" y="109" width="285" height="26" rx="3" fill="#0f766e"/>
+  <text x="537" y="128" text-anchor="end">577 / 577</text>
+
+  <path d="M130 64V141 M415 64V141" fill="none" stroke="#d0d7de" stroke-width="1"/>
+  <text x="130" y="162" text-anchor="middle" font-size="18" fill="#57606a">0</text>
+  <text x="415" y="162" text-anchor="middle" font-size="18" fill="#57606a">577</text>
+
+  <text x="20" y="199" font-size="18" fill="#57606a">Total context tokens · lower is better</text>
+
+  <text x="120" y="232" text-anchor="end">Native G32</text>
+  <rect x="130" y="213" width="268.557" height="26" rx="3" fill="#64748b"/>
+  <text x="537" y="232" text-anchor="end">942,307</text>
+
+  <text x="120" y="271" text-anchor="end">Adaptive</text>
+  <rect x="130" y="252" width="249.785" height="26" rx="3" fill="#0f766e"/>
+  <text x="537" y="271" text-anchor="end">876,438</text>
+
+  <path d="M130 207V284 M415 207V284" fill="none" stroke="#d0d7de" stroke-width="1"/>
+  <text x="130" y="305" text-anchor="middle" font-size="18" fill="#57606a">0</text>
+  <text x="415" y="305" text-anchor="middle" font-size="18" fill="#57606a">1,000,000</text>
+
+  <text x="20" y="336" font-size="18" fill="#57606a">OMP tokenizer counts · 72 / 72 sessions within budget</text>
+</svg>

@@ -1,15 +1,60 @@
 """Bounded, lossless storage for Sunbeam document KV pairs on Metal."""
 
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from typing import Final
 
 import mlx.core as mx
 
-from sunbeam_readout import Document
+from ranking import WINDOW_TOKENS
+from sunbeam_readout import Document, Readout
 
 _MAX_DOCUMENTS: Final = 8
 _MAX_CACHE_BYTES: Final = 64 * 1024**2
+
+
+@contextmanager
+def scratch_buffers(mib: int) -> Iterator[None]:
+    """Recycle transient buffers only within the current document or probe."""
+    previous = mx.set_cache_limit(mib * 1024**2) if mib else None
+    try:
+        yield
+    finally:
+        if previous is not None:
+            mx.set_cache_limit(previous)
+            mx.clear_cache()
+
+
+def probe_batches(
+    doc: Document, queries: list[mx.array], heads: int, prefix_len: int,
+    adapters: dict[str, mx.array] | None, *, m5_medium: bool,
+) -> Iterator[tuple[list[tuple[mx.array, Readout]], int]]:
+    """Size query batches, head tiles and Metal buffers against the shared document."""
+    n = doc.layout.doc_len
+    # A pair's FP32 logits must fit in 32 MiB. M5 Pro can also combine wider FFNs.
+    limit = 0
+    if len(queries) > 1 and mx.default_device() == mx.gpu and mx.metal.is_nax_available():
+        row_bytes = n * heads * mx.float32.size
+        max_rows = 320 if mx.device_info()["device_name"] == "Apple M5 Pro" else 64
+        limit = min(max_rows, (32 * 1024**2) // row_bytes)
+    i = 0
+    while i < len(queries):
+        lengths = [q.size for q in queries[i:i + 2]]
+        count = 2 if len(lengths) == 2 and min(lengths) > 16 and sum(lengths) <= limit else 1
+        area = lengths[0] * max(n, lengths[0])
+        groups = 4 if area > 4 * 1024**2 else 2 if area > 1024**2 else 1
+        if area > 8 * 1024**2:
+            groups = 8
+        # GEMV and probes beyond five 64-row tiles can queue too many temporaries.
+        budget = 1 if lengths[0] <= 16 else 8 if groups > 1 or lengths[0] > 320 else 0
+        share_keys = m5_medium and groups > 1 and n <= WINDOW_TOKENS + 1
+        batch = [(q, Readout(doc.layout, n + prefix_len, doc, n, head_groups=groups,
+                             adapters=adapters, share_keys=share_keys)) for q in queries[i:i + count]]
+        yield batch, budget
+        del batch
+        i += count
 
 
 class DocumentCache:

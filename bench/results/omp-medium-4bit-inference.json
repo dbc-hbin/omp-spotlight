@@ -1,0 +1,599 @@
+{
+  "runtime": "OMP 19.9.1 ExtensionRunner, two isolated local HTTP workers run serially, Apple M5 Pro, MLX 0.33.0 Medium G32, unchanged released scoring weights. A: v0.6.0 scorer. B: optimized checkout. No deployment.",
+  "method": "72 reused public OpenHands sessions, 53% of original tokens, 12 groups of six. Each arm gets a fresh worker and one production warmup per group. AB/BA alternated. Session order reversed in second pass so every session saw both orders. HTTP rank includes local transport. First pass includes Adaptive planning and Recall; not model generation. Combined percentiles pool both orders; paired deltas average each session across orders before resampling sessions. p95 nearest rank. The same optimized Adaptive extension and local Recall implementation were used with both versions of the ranking server. rank = HTTP POST, ms = complete first context hook, repeat = identical input hit. Physical memory covers the ranking child, sampled every 20 ms, not the entire OMP session. Observed peaks are not allocation limits.",
+  "proof": {
+    "sessions": 72,
+    "orders": 2,
+    "rankings": 288,
+    "scores_per_72": 5956,
+    "matched_positions_per_72": 577,
+    "budget_compliant_per_72": 72,
+    "projected_tokens_per_72": 888242,
+    "byte_identical_projections_per_order": 72,
+    "extra_inference_on_repeat": 0,
+    "unchanged_model_revision": "beca7e2c048ef754d98fb52f5bd0ee8a30d81e88",
+    "input_sha256": "609a9570ef7d58feeea5ab219844090b266f12b61b34eef9cdb69cc32b7fc4c6",
+    "frozen_scores_sha256": "0de6fffa581a64e71fb86ea5434983e8dd9975a9ade4e414ce703cdc949c7bb3",
+    "projected_message_hash_chain": "ad724cc585223ed6816d6f2e2618cb0da7dcda1ce9cd060976a2e7aac8d79b9e"
+  },
+  "sources": {
+    "sunbeam_layers.py": "4561023644737817982cc1bb9425bf7f8e6ea54e538ed924649341b86f2bfd27",
+    "sunbeam_mlx.py": "0885dedad2ce706804fd8ac10f05eb1b7d30a6fe3f6bd941d6ee98329c7d9841",
+    "sunbeam_kv.py": "357abc4ae86c61d46903b09c8dfdd69d3763bb9182e51fb426bd43d9301fbe36",
+    "sunbeam_readout.py": "10dbd7b0a02889ae679065b8f043881f847692013d4016e0e53564bca22ddb7a"
+  },
+  "runs": {
+    "final01": {
+      "raw_sha256": "e04560f68f0d55efefdd6d880120ec7c37b2a21c6e29f9bd60745f7b54c6185a",
+      "guard": {
+        "seconds": 177.33900633302983,
+        "device": "Apple M5 Pro",
+        "max_pressure": 1,
+        "samples": 1702,
+        "swapout_delta": 0
+      },
+      "rank": {
+        "original": {
+          "min": 178.265,
+          "p50": 939.912,
+          "p95": 1603.662,
+          "max": 2055.528,
+          "mean": 972.573
+        },
+        "candidate": {
+          "min": 176.734,
+          "p50": 931.495,
+          "p95": 1578.436,
+          "max": 2144.913,
+          "mean": 961.309
+        },
+        "p50_reduction_percent": 0.9,
+        "paired_ms_saved": {
+          "min": -89.386,
+          "p50": 9.389,
+          "p95": 54.156,
+          "max": 70.683,
+          "mean": 11.264
+        },
+        "faster": 54,
+        "paired_pct": 1.12,
+        "paired_median_interval": [
+          6.637,
+          15.483
+        ],
+        "block_wins": 10,
+        "AB": 7.99,
+        "BA": 13.263
+      },
+      "ms": {
+        "original": {
+          "min": 321.929,
+          "p50": 1138.101,
+          "p95": 1810.012,
+          "max": 2236.987,
+          "mean": 1158.804
+        },
+        "candidate": {
+          "min": 324.151,
+          "p50": 1124.451,
+          "p95": 1863.171,
+          "max": 2335.074,
+          "mean": 1147.964
+        },
+        "p50_reduction_percent": 1.2,
+        "paired_ms_saved": {
+          "min": -98.087,
+          "p50": 9.522,
+          "p95": 56.487,
+          "max": 67.106,
+          "mean": 10.841
+        },
+        "faster": 50,
+        "paired_pct": 0.85,
+        "paired_median_interval": [
+          4.306,
+          17.258
+        ],
+        "block_wins": 9,
+        "AB": 9.432,
+        "BA": 10.774
+      },
+      "repeat": {
+        "original": {
+          "min": 0.768,
+          "p50": 2.267,
+          "p95": 6.383,
+          "max": 8.576,
+          "mean": 2.531
+        },
+        "candidate": {
+          "min": 0.77,
+          "p50": 2.261,
+          "p95": 6.157,
+          "max": 8.558,
+          "mean": 2.53
+        },
+        "p50_reduction_percent": 0.25,
+        "paired_ms_saved": {
+          "min": -0.473,
+          "p50": -0.002,
+          "p95": 0.183,
+          "max": 0.399,
+          "mean": 0.001
+        },
+        "faster": 35,
+        "paired_pct": -0.128,
+        "paired_median_interval": [
+          -0.01,
+          0.012
+        ],
+        "block_wins": 5,
+        "AB": -0.008,
+        "BA": 0.007
+      },
+      "worker_mib": {
+        "block_peak": {
+          "A": {
+            "min": 363.22,
+            "p50": 388.337,
+            "p95": 455.173,
+            "max": 455.173,
+            "mean": 390.794
+          },
+          "B": {
+            "min": 364.314,
+            "p50": 385.915,
+            "p95": 399.22,
+            "max": 399.22,
+            "mean": 384.233
+          }
+        },
+        "block_end": {
+          "A": {
+            "min": 46.829,
+            "p50": 80.533,
+            "p95": 106.392,
+            "max": 106.392,
+            "mean": 80.909
+          },
+          "B": {
+            "min": 47.72,
+            "p50": 81.439,
+            "p95": 106.079,
+            "max": 106.079,
+            "mean": 81.815
+          }
+        }
+      }
+    },
+    "reverse01": {
+      "raw_sha256": "38905a56080ddb307c0b18e6d9660429b7ef7cfbb723a47f4124eb8c6407f3de",
+      "guard": {
+        "seconds": 176.91970137506723,
+        "device": "Apple M5 Pro",
+        "max_pressure": 1,
+        "samples": 1699,
+        "swapout_delta": 0
+      },
+      "rank": {
+        "original": {
+          "min": 190.644,
+          "p50": 933.565,
+          "p95": 1630.003,
+          "max": 2023.779,
+          "mean": 970.663
+        },
+        "candidate": {
+          "min": 175.904,
+          "p50": 899.515,
+          "p95": 1602.329,
+          "max": 1976.518,
+          "mean": 950.33
+        },
+        "p50_reduction_percent": 3.65,
+        "paired_ms_saved": {
+          "min": -48.91,
+          "p50": 14.587,
+          "p95": 70.953,
+          "max": 161.944,
+          "mean": 20.334
+        },
+        "faster": 57,
+        "paired_pct": 2.147,
+        "paired_median_interval": [
+          11.546,
+          22.904
+        ],
+        "block_wins": 10,
+        "AB": 21.832,
+        "BA": 9.88
+      },
+      "ms": {
+        "original": {
+          "min": 343.251,
+          "p50": 1111.253,
+          "p95": 1888.425,
+          "max": 2219.965,
+          "mean": 1159.353
+        },
+        "candidate": {
+          "min": 326.075,
+          "p50": 1090.666,
+          "p95": 1785.557,
+          "max": 2167.064,
+          "mean": 1137.478
+        },
+        "p50_reduction_percent": 1.85,
+        "paired_ms_saved": {
+          "min": -66.204,
+          "p50": 16.618,
+          "p95": 71.785,
+          "max": 181.83,
+          "mean": 21.874
+        },
+        "faster": 56,
+        "paired_pct": 1.83,
+        "paired_median_interval": [
+          13.024,
+          24.299
+        ],
+        "block_wins": 10,
+        "AB": 25.831,
+        "BA": 12.986
+      },
+      "repeat": {
+        "original": {
+          "min": 0.764,
+          "p50": 2.275,
+          "p95": 6.183,
+          "max": 8.712,
+          "mean": 2.566
+        },
+        "candidate": {
+          "min": 0.757,
+          "p50": 2.268,
+          "p95": 6.089,
+          "max": 8.681,
+          "mean": 2.543
+        },
+        "p50_reduction_percent": 0.34,
+        "paired_ms_saved": {
+          "min": -0.243,
+          "p50": 0.012,
+          "p95": 0.218,
+          "max": 0.452,
+          "mean": 0.023
+        },
+        "faster": 46,
+        "paired_pct": 0.574,
+        "paired_median_interval": [
+          0.0,
+          0.028
+        ],
+        "block_wins": 8,
+        "AB": 0.009,
+        "BA": 0.017
+      },
+      "worker_mib": {
+        "block_peak": {
+          "A": {
+            "min": 368.579,
+            "p50": 378.275,
+            "p95": 470.033,
+            "max": 470.033,
+            "mean": 387.036
+          },
+          "B": {
+            "min": 367.908,
+            "p50": 382.986,
+            "p95": 409.329,
+            "max": 409.329,
+            "mean": 385.003
+          }
+        },
+        "block_end": {
+          "A": {
+            "min": 46.673,
+            "p50": 80.486,
+            "p95": 108.626,
+            "max": 108.626,
+            "mean": 79.494
+          },
+          "B": {
+            "min": 47.923,
+            "p50": 81.165,
+            "p95": 110.47,
+            "max": 110.47,
+            "mean": 80.608
+          }
+        }
+      }
+    }
+  },
+  "combined_ms": {
+    "rank": {
+      "A": {
+        "p50": 936.326,
+        "p95": 1618.99,
+        "min": 178.265,
+        "max": 2055.528,
+        "mean": 971.618
+      },
+      "B": {
+        "p50": 917.12,
+        "p95": 1578.436,
+        "min": 175.904,
+        "max": 2144.913,
+        "mean": 955.819
+      },
+      "paired_saving_ms": {
+        "p50": 10.431,
+        "p95": 49.218,
+        "min": -21.062,
+        "max": 93.585,
+        "mean": 15.799
+      },
+      "paired_pct": 1.524,
+      "faster_sessions": 58,
+      "bootstrap_95pct_median_ms": [
+        7.955,
+        17.842
+      ],
+      "two_observation_means": [
+        {
+          "p50": 936.365,
+          "p95": 1611.326,
+          "min": 184.454,
+          "max": 2039.653,
+          "mean": 971.618
+        },
+        {
+          "p50": 914.171,
+          "p95": 1574.194,
+          "min": 176.319,
+          "max": 2060.716,
+          "mean": 955.819
+        }
+      ]
+    },
+    "ms": {
+      "A": {
+        "p50": 1118.67,
+        "p95": 1834.799,
+        "min": 321.929,
+        "max": 2236.987,
+        "mean": 1159.079
+      },
+      "B": {
+        "p50": 1105.901,
+        "p95": 1785.557,
+        "min": 324.151,
+        "max": 2335.074,
+        "mean": 1142.721
+      },
+      "paired_saving_ms": {
+        "p50": 12.766,
+        "p95": 50.875,
+        "min": -22.593,
+        "max": 100.728,
+        "mean": 16.358
+      },
+      "paired_pct": 1.318,
+      "faster_sessions": 59,
+      "bootstrap_95pct_median_ms": [
+        8.412,
+        19.744
+      ],
+      "two_observation_means": [
+        {
+          "p50": 1130.108,
+          "p95": 1853.7,
+          "min": 332.59,
+          "max": 2228.476,
+          "mean": 1159.079
+        },
+        {
+          "p50": 1110.305,
+          "p95": 1808.192,
+          "min": 325.113,
+          "max": 2251.069,
+          "mean": 1142.721
+        }
+      ]
+    },
+    "repeat": {
+      "A": {
+        "p50": 2.275,
+        "p95": 6.183,
+        "min": 0.764,
+        "max": 8.712,
+        "mean": 2.549
+      },
+      "B": {
+        "p50": 2.268,
+        "p95": 6.089,
+        "min": 0.757,
+        "max": 8.681,
+        "mean": 2.536
+      },
+      "paired_saving_ms": {
+        "p50": 0.002,
+        "p95": 0.16,
+        "min": -0.241,
+        "max": 0.229,
+        "mean": 0.012
+      },
+      "paired_pct": 0.101,
+      "faster_sessions": 38,
+      "bootstrap_95pct_median_ms": [
+        -0.005,
+        0.012
+      ],
+      "two_observation_means": [
+        {
+          "p50": 2.278,
+          "p95": 6.283,
+          "min": 0.766,
+          "max": 8.644,
+          "mean": 2.549
+        },
+        {
+          "p50": 2.276,
+          "p95": 6.123,
+          "min": 0.764,
+          "max": 8.619,
+          "mean": 2.536
+        }
+      ]
+    }
+  },
+  "physical_worker_mib": {
+    "peak_per_group_20ms_sample": {
+      "A": {
+        "p50": 380.861,
+        "p95": 455.173,
+        "min": 363.22,
+        "max": 470.033,
+        "mean": 388.915
+      },
+      "B": {
+        "p50": 384.181,
+        "p95": 401.376,
+        "min": 364.314,
+        "max": 409.329,
+        "mean": 384.618
+      }
+    },
+    "last_per_group": {
+      "A": {
+        "p50": 80.486,
+        "p95": 106.392,
+        "min": 46.673,
+        "max": 108.626,
+        "mean": 80.201
+      },
+      "B": {
+        "p50": 81.173,
+        "p95": 106.079,
+        "min": 47.72,
+        "max": 110.47,
+        "mean": 81.212
+      }
+    }
+  },
+  "observed_pressure_samples": 3401,
+  "screening": "Rejected compact gate panels and prebuilding tiled graphs (slower), NAX logit rewrite (numerical differences), and larger command buffers (peak increase). An earlier 224 MiB prefill target yielded no clear speedup. No accuracy tolerance was used.",
+  "other_paths": {
+    "exact_score_and_token_checks": 27,
+    "includes": [
+      "line ranking",
+      "find filenames",
+      "multi-file grep",
+      "quantity queries",
+      "mixed UTF-8",
+      "empty lines",
+      "short paired prompts",
+      "single and multiple windows",
+      "large probes",
+      "oversized line",
+      "changed queries",
+      "cache hits"
+    ],
+    "mlx_peak_bytes_per_run": [
+      396661483,
+      396661483
+    ]
+  },
+  "outlier_recheck": {
+    "selection": "Five histories with slower end-to-end or rank time in both orders plus the longest request. Six further paired runs each, rotating positions. Not pooled into primary results.",
+    "sample_count": 72,
+    "max_pressure": 1,
+    "swapout_pages": 0,
+    "per_session": {
+      "8": {
+        "rank": {
+          "A_ms": 469.102,
+          "B_ms": 471.042,
+          "faster": 5,
+          "paired_ms_saved": 4.136
+        },
+        "ms": {
+          "A_ms": 623.024,
+          "B_ms": 626.428,
+          "faster": 5,
+          "paired_ms_saved": 7.159
+        }
+      },
+      "31": {
+        "rank": {
+          "A_ms": 1670.895,
+          "B_ms": 1645.439,
+          "faster": 6,
+          "paired_ms_saved": 32.463
+        },
+        "ms": {
+          "A_ms": 1852.711,
+          "B_ms": 1823.118,
+          "faster": 6,
+          "paired_ms_saved": 35.673
+        }
+      },
+      "52": {
+        "rank": {
+          "A_ms": 1261.231,
+          "B_ms": 1230.314,
+          "faster": 6,
+          "paired_ms_saved": 28.708
+        },
+        "ms": {
+          "A_ms": 1452.301,
+          "B_ms": 1422.882,
+          "faster": 6,
+          "paired_ms_saved": 25.167
+        }
+      },
+      "35": {
+        "rank": {
+          "A_ms": 688.067,
+          "B_ms": 674.327,
+          "faster": 5,
+          "paired_ms_saved": 13.74
+        },
+        "ms": {
+          "A_ms": 856.674,
+          "B_ms": 828.775,
+          "faster": 5,
+          "paired_ms_saved": 21.051
+        }
+      },
+      "51": {
+        "rank": {
+          "A_ms": 1165.757,
+          "B_ms": 1145.462,
+          "faster": 6,
+          "paired_ms_saved": 17.783
+        },
+        "ms": {
+          "A_ms": 1349.529,
+          "B_ms": 1330.245,
+          "faster": 6,
+          "paired_ms_saved": 17.339
+        }
+      },
+      "10": {
+        "rank": {
+          "A_ms": 1967.255,
+          "B_ms": 1952.689,
+          "faster": 6,
+          "paired_ms_saved": 27.035
+        },
+        "ms": {
+          "A_ms": 2174.105,
+          "B_ms": 2150.953,
+          "faster": 6,
+          "paired_ms_saved": 29.788
+        }
+      }
+    }
+  }
+}

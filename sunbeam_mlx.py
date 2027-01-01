@@ -8,7 +8,7 @@ Uses native Gemma 4 text layers with Sunbeam prefix attention and early exits.
 import json
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Final
 
@@ -17,8 +17,8 @@ import mlx.nn as nn
 
 from model import EFFORTS
 from ranking import FASTER_PACE, WINDOW_TOKENS
-from sunbeam_kv import DocumentCache, join_kv
-from sunbeam_layers import Projections, TinyConfig, TinyModel
+from sunbeam_kv import DocumentCache, join_kv, probe_batches, scratch_buffers
+from sunbeam_layers import TILE_PREFILL_ABOVE, Projections, TinyConfig, TinyModel
 from sunbeam_readout import Document, LineLayout, Readout, ReadoutHead
 from sunbeam_tokenizer import CompactTokenizer, document_key, token_windows
 
@@ -51,19 +51,6 @@ def configure_runtime(four_bit: bool) -> None:
     if four_bit:
         # Soft scheduling target, not a hard allocation cap. Large requests may exceed it.
         mx.set_memory_limit(245 * 1024**2)
-
-
-@contextmanager
-def _scratch_buffers(mib: int) -> Iterator[None]:
-    """Reuse temporary Metal buffers across layers, never across requests."""
-    previous = mx.set_cache_limit(mib * 1024**2) if _pool_buffers else None
-    try:
-        yield
-    finally:
-        # Large document buffers must not be reused for small query tensors.
-        if previous is not None:
-            mx.set_cache_limit(previous)
-            mx.clear_cache()
 
 
 def _chunks(items: list[str]) -> list[str]:
@@ -137,6 +124,8 @@ class SunbeamScorer:
         levels = dict(zip(EFFORTS, cfg["exit_depths"], strict=True))
         self.depth = levels[choice.removeprefix("mlx-sunbeam-").removesuffix("-8bit").removesuffix("-4bit")]
         self.group_size = 32 if choice.endswith("-4bit") else None
+        self._m5_medium = (self.group_size == 32 and self.depth == 15 and mx.default_device() == mx.gpu
+                           and mx.device_info()["device_name"] == "Apple M5 Pro")
         self._documents = DocumentCache()
         if self.group_size is not None:
             self.tokenizer = CompactTokenizer(folder) if load_bpe is None else load_bpe()
@@ -157,8 +146,10 @@ class SunbeamScorer:
         mx.eval(self.model.parameters())
 
     def _features(self, batch: list[tuple[mx.array, Readout]]) -> None:
-        # Release query scratch before the exit projection and FP32 classifier.
-        with _scratch_buffers(16) if batch[0][1].offset else nullcontext():
+        # Recycle the large tiled logits within a probe, not across requests.
+        first = batch[0][1]
+        scratch = 64 if first.share_keys else 16
+        with scratch_buffers(scratch) if _pool_buffers and first.offset else nullcontext():
             states = self.model.hidden_states(batch, pipeline=_pool_buffers)
         for (_, readout), (h, shared) in zip(batch, states, strict=True):
             self._exit_features(h, shared, readout)
@@ -192,42 +183,25 @@ class SunbeamScorer:
         """Compute document KV once. The prefix cannot see the question or its context."""
         ids, layout = inputs
         document = Document(digest, layout)
-        # Commit work before the small allocator budget stalls the Metal queue.
-        with _scratch_buffers(128), mx.config.scoped_update(MLX_MAX_MB_PER_BUFFER=8):
+        # Submit tiled FFNs early so the allocator can retire the previous tile.
+        tiled = self._m5_medium and TILE_PREFILL_ABOVE < ids.size <= WINDOW_TOKENS + 1
+        scratch = 80 if tiled else 128
+        with (
+            scratch_buffers(scratch if _pool_buffers else 0),
+            mx.config.scoped_update(MLX_MAX_MB_PER_BUFFER=1 if tiled else 8),
+        ):
             self._features([(ids, Readout(layout, ids.size + len(self.prefix), document))])
             mx.eval(list(document.layers.values()))
         self._documents.store(document)
         return document
 
     def _ask(self, doc: Document, queries: list[mx.array]) -> Iterator[tuple[mx.array, mx.array, mx.array]]:
-        n = doc.layout.doc_len
-        # Cap the pair's FP32 document logits at 32 MiB. M5 Pro can also join
-        # the wider gate/up projections beyond a single 64-row NAX tile.
-        limit = 0
-        if len(queries) > 1 and mx.default_device() == mx.gpu and mx.metal.is_nax_available():
-            row_bytes = n * self.model.config.num_attention_heads * mx.float32.size
-            max_rows = 320 if mx.device_info()["device_name"] == "Apple M5 Pro" else 64
-            limit = min(max_rows, (32 * 1024**2) // row_bytes)
-        i = 0
-        while i < len(queries):
-            lengths = [q.size for q in queries[i:i + 2]]
-            count = 2 if len(lengths) == 2 and min(lengths) > 16 and sum(lengths) <= limit else 1
-            # Limit scratch for long singleton probes; pairs already fit the logits budget.
-            area = lengths[0] * max(n, lengths[0])
-            groups = 4 if area > 4 * 1024**2 else 2 if area > 1024**2 else 1
-            if area > 8 * 1024**2:
-                groups = 8
-            batch = [(q, Readout(doc.layout, n + len(self.prefix), doc, n,
-                                 head_groups=groups, adapters=self.adapters))
-                     for q in queries[i:i + count]]
-            # Vector-sized probes can queue many layers before filling a command buffer.
-            # Beyond five 64-row tiles, queued temporaries can exceed 1 GB even on a short document.
-            budget = 1 if lengths[0] <= 16 else 8 if groups > 1 or lengths[0] > 320 else 0
+        for batch, budget in probe_batches(doc, queries, self.model.config.num_attention_heads,
+                                           len(self.prefix), self.adapters, m5_medium=self._m5_medium):
             with mx.config.scoped_update(MLX_MAX_MB_PER_BUFFER=budget) if budget else nullcontext():
                 self._features(batch)
             for _, readout in batch:
-                yield self.head(mx.concatenate(readout.features, axis=-1), doc.layout.counts, n)
-            i += count
+                yield self.head(mx.concatenate(readout.features, axis=-1), doc.layout.counts, doc.layout.doc_len)
 
     def rank(self, rows: list[list[int]], query: list[int]) -> tuple[mx.array, mx.array, mx.array]:
         """Full-document inference API; never truncate a standalone file to a server window."""
