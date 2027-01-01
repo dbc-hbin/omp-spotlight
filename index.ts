@@ -21,7 +21,7 @@ const DEFAULT_MODEL = "mlx-sunbeam-medium-4bit";
 const modelOptions = ["low", "medium", "high"].map(level => ({
 	value: `mlx-sunbeam-${level}-4bit`,
 	label: `Sunbeam 1 Tiny ${level} (MLX, 4-bit)`,
-	description: "Noncommercial use only (CC BY-NC-SA 4.0); 5.3 GB shared checkpoint",
+	description: `Noncommercial use only (CC BY-NC-SA 4.0); ${level === "medium" ? "1.21 GB prebuilt pack or " : ""}5.3 GB source checkpoint`,
 }));
 
 const models = modelOptions.map(option => option.value);
@@ -31,7 +31,7 @@ const actions = ["on", "off", "status", ...models];
 const panelSettings = orderedSettings();
 function toolSetting(spec: Parameters<typeof register>[0]) {
 	const setting = lookup(spec.id) ?? register(spec);
-	if (!panelSettings.includes(setting)) panelSettings.push(setting);
+	if (Array.isArray(panelSettings) && !panelSettings.includes(setting)) panelSettings.push(setting);
 	return setting;
 }
 
@@ -53,27 +53,20 @@ const cfgModel = toolSetting({
 	id: `${COMMAND}.model`, type: "string", default: DEFAULT_MODEL,
 	ui: {
 		tab: "tools", label: "Local Spotlight Ranking: Model", options: modelOptions,
-		description: "Select the Sunbeam effort level. The first run downloads the model.",
+		description: "Select the Sunbeam effort level. Without a matching local pack, the server downloads the source checkpoint.",
 	},
 });
-const cfgSpotlightUrl = lookup("spotlight.url")!;
-const cfgSpotlight = lookup("spotlight.experiment.enabled")!;
+const cfgSpotlightUrl = lookup("spotlight.url");
+const cfgSpotlight = lookup("spotlight.experiment.enabled");
 
-let starting: Promise<void> | undefined;
-let applied: string | undefined;
-/** Bumped by every on/off change, so a launch it supersedes stops waiting. */
-let generation = 0;
-let servedBy: string | null = null;
-let runningModel: string | null = null;
-// Only replace a mismatched server at startup or on a setting change, not every turn.
-let modelUnchecked = true;
-let mode: "local" | "stencil" | "off" = "off";
-let waitsForNextSession = false;
+// Object identity distinguishes superseded launches even after an A → B → A change.
+let applied: Choice & { starting?: Promise<string | undefined>; modelChecked?: boolean };
 
 type Settings = ExtensionAPI["pi"]["settings"];
 
 // OMP fixes the ranking URL at startup. Reloading the extension does not replace its client.
-function applyEnvironment({ on }: Choice, settings: Settings): void {
+function applyEnvironment({ on }: Choice, settings: Settings) {
+	if (!cfgSpotlightUrl || !cfgSpotlight) throw new TypeError("OMP Spotlight settings are unavailable.");
 	const url = on ? ENDPOINT : String(cfgSpotlightUrl.default);
 	process.env.STENCIL_SPOTLIGHT_URL = url;
 	if (on) process.env.PI_SPOTLIGHT_EXPERIMENT = "1";
@@ -81,23 +74,20 @@ function applyEnvironment({ on }: Choice, settings: Settings): void {
 	const wanted = cfgSpotlight.get(settings) === true;
 	const shared = globalThis as { [SESSION_URL]?: string };
 	shared[SESSION_URL] ??= wanted ? url : "none";
-	waitsForNextSession = wanted && shared[SESSION_URL] !== url;
+	const waitsForNextSession = wanted && shared[SESSION_URL] !== url;
 	if (waitsForNextSession) process.env.PI_SPOTLIGHT_EXPERIMENT = "0";
-	mode = on ? "local" : wanted ? "stencil" : "off";
+	return { mode: on ? "local" : wanted ? "stencil" : "off", waitsForNextSession };
 }
 
-function label(detail?: string): string {
-	const note = waitsForNextSession ? "from next session" : detail;
-	return `spotlight-ranking: ${mode}${note ? ` (${note})` : ""}`;
-}
-
-/** "ready", the server's own progress word while it loads, or undefined when nothing answers. */
-async function serverState(): Promise<string | undefined> {
+async function serverState() {
 	try {
-		const response = await fetch(ENDPOINT, { signal: AbortSignal.timeout(2_000) });
-		servedBy = response.headers.get("x-served-by");
-		runningModel = response.headers.get("x-model");
-		return response.status === 204 ? "ready" : (await response.json()).error;
+		const response = await fetch(ENDPOINT, { redirect: "error", signal: AbortSignal.timeout(2_000) });
+		const model = response.headers.get("x-model");
+		if (!model || (response.status !== 204 && response.status !== 503)) return;
+		const state = response.status === 204 ? "ready" : (await response.json()).error;
+		if (typeof state === "string" && state) {
+			return { state, model, via: response.headers.get("x-served-by") };
+		}
 	} catch {
 		return undefined;
 	}
@@ -117,51 +107,58 @@ function run(command: string, args: string[], detached: boolean) {
 	}
 }
 
-async function control(action: "prefer" | "shutdown", preferred?: string): Promise<void> {
+async function control(action: "prefer" | "shutdown", preferred?: string) {
 	const response = await fetch(`${LOCAL_ORIGIN}/${action}`, {
 		method: "POST",
+		redirect: "error",
 		headers: { "x-local-spotlight": "1" },
 		body: action === "prefer" ? JSON.stringify(preferred || null) : undefined,
 		signal: AbortSignal.timeout(action === "prefer" ? 2_000 : 5_000),
 	}).catch(() => undefined);
 	if (action === "prefer" && response?.status === 400) throw new Error((await response.json()).message);
+	return response?.ok;
 }
 
-async function launch({ preferred, model }: Choice, mayReplace: boolean, show: (detail: string) => void): Promise<void> {
+async function launch(chosen: Choice, mayReplace: boolean, show: (detail: string) => void) {
 	if (process.platform !== "darwin" || process.arch !== "arm64") {
 		throw new RangeError("Local Spotlight requires an Apple Silicon Mac.");
 	}
-	const mine = generation;
+	const { preferred, model } = chosen;
 	let found = await serverState();
-	if (found && mayReplace && runningModel !== model) {
-		await stop();
-		found = await serverState();
+	if (chosen !== applied) return;
+	if (found && mayReplace && found.model !== model) {
+		found = await stop(chosen);
+		if (chosen !== applied) return;
 	}
 	if (found) {
-		await control("prefer", preferred);
+		const accepted = await control("prefer", preferred);
+		if (chosen !== applied) return;
+		// Clearing a preference cannot change an already-ready local result.
+		if (accepted && !preferred && !found.via && found.state === "ready") return;
 		found = await serverState();
+		if (chosen !== applied) return;
 	}
 	let exit: number | string | undefined;
 	if (!found) {
 		show("installing");
 		const result = await run("uv", ["sync", "--locked", "--inexact"], false);
 		if (result !== 0) throw new Error(`uv sync failed (${result}); see ${LOG}`);
-		if (mine !== generation) return;
+		if (chosen !== applied) return;
 		show("loading");
 		fs.writeFileSync(LOG, "");
 		const args = ["server.py", `--model=${model}`];
 		if (preferred) args.push(`--prefer=${preferred}`);
 		void run(PYTHON, args, true).then(code => { exit = code; });
-	} else if (found === "ready") return;
+	}
 
-	let deadline = Date.now() + READY_TIMEOUT_MS;
-	let last: string | undefined;
 	let silentSince = Date.now();
-	while (Date.now() < deadline) {
-		if (mine !== generation) return;
-		const state = await serverState();
-		if (state === "ready") return;
-		if (state) {
+	let deadline = silentSince + READY_TIMEOUT_MS;
+	let last: string | undefined;
+	found ??= await serverState();
+	while (chosen === applied) {
+		if (found?.state === "ready") return found.via ? `via ${found.via}` : undefined;
+		if (found) {
+			const { state } = found;
 			show(state);
 			silentSince = Date.now();
 			if (state !== last) deadline = silentSince + READY_TIMEOUT_MS;
@@ -170,33 +167,19 @@ async function launch({ preferred, model }: Choice, mayReplace: boolean, show: (
 			throw new Error(`ranking server is not answering (exit ${exit ?? "unknown"}); see ${LOG}`);
 		}
 		await Bun.sleep(500);
+		if (chosen !== applied) return;
+		if (Date.now() >= deadline) throw new Error(`ranking server was not ready in time; see ${LOG}`);
+		found = await serverState();
 	}
-	throw new Error(`ranking server was not ready in time; see ${LOG}`);
 }
 
-function start(chosen: Choice, ctx: ExtensionContext): Promise<void> {
-	const show = (detail?: string) => ctx.hasUI && ctx.ui.setStatus(STATUS, label(detail));
-	const mine = generation;
-	const mayReplace = ctx.hasUI && modelUnchecked;
-	if (!starting && ctx.hasUI) modelUnchecked = false;
-	starting ??= launch(chosen, mayReplace, show).finally(() => {
-		if (mine === generation) starting = undefined;
-	});
-	return starting.then(
-		() => {
-			if (mine === generation) show(servedBy ? `via ${servedBy}` : undefined);
-		},
-		error => {
-			if (mine !== generation) return;
-			show("failed");
-			if (ctx.hasUI) ctx.ui.notify(`Local Spotlight Ranking: ${error.message}`, "error");
-		},
-	);
-}
-
-async function stop(): Promise<void> {
+async function stop(chosen: Choice) {
 	await control("shutdown");
-	for (let i = 0; i < 50 && (await serverState()); i++) await Bun.sleep(100);
+	for (let i = 0; chosen === applied && i < 50; i++) {
+		if (!await serverState()) return;
+		await Bun.sleep(100);
+	}
+	if (chosen === applied && chosen.on) return serverState();
 }
 
 function choice(settings: Settings) {
@@ -210,14 +193,11 @@ type Choice = ReturnType<typeof choice>;
 
 async function apply(settings: Settings, ctx: ExtensionContext): Promise<void> {
 	const chosen = choice(settings);
-	const { on, key } = chosen;
-	applyEnvironment(chosen, settings);
-	if (key !== applied) {
-		applied = key;
-		modelUnchecked = true;
-		generation++;
-		starting = undefined;
-		if (!on) await stop();
+	const { mode, waitsForNextSession } = applyEnvironment(chosen, settings);
+	if (chosen.key !== applied.key) {
+		applied = chosen;
+		if (!chosen.on) await stop(chosen);
+		if (chosen !== applied) return;
 		if (ctx.hasUI && mode === "stencil") {
 			ctx.ui.notify("Stencil ranking sends tool output, your task and commands to Stencil Cloud.", "warning");
 		}
@@ -225,8 +205,23 @@ async function apply(settings: Settings, ctx: ExtensionContext): Promise<void> {
 			ctx.ui.notify("Restart omp to use this ranking. Until then this session ranks nothing.", "info");
 		}
 	}
-	if (on) void start(chosen, ctx);
-	else if (ctx.hasUI) ctx.ui.setStatus(STATUS, label());
+	const current = applied;
+	const show = (detail?: string) => {
+		if (!ctx.hasUI || current !== applied) return;
+		const note = waitsForNextSession ? "from next session" : detail;
+		ctx.ui.setStatus(STATUS, `spotlight-ranking: ${mode}${note ? ` (${note})` : ""}`);
+	};
+	if (!current.on) return show();
+	if (!current.starting) {
+		const mayReplace = ctx.hasUI && !current.modelChecked;
+		current.starting = launch(current, mayReplace, show).finally(() => { delete current.starting; });
+		if (mayReplace) current.modelChecked = true;
+	}
+	void current.starting.then(show, error => {
+		if (current !== applied || !ctx.hasUI) return;
+		show("failed");
+		ctx.ui.notify(`Local Spotlight Ranking: ${error.message}`, "error");
+	});
 }
 
 export default function localSpotlightRanking(pi: ExtensionAPI): void {
@@ -241,8 +236,8 @@ export default function localSpotlightRanking(pi: ExtensionAPI): void {
 	};
 
 	const initial = choice(settings);
-	applied = initial.key;
-	applyEnvironment(initial, settings);
+	if (initial.key !== applied?.key) applied = initial;
+	applyEnvironment(applied, settings);
 
 	pi.on("session_start", (_event, ctx) => {
 		stopListening();
@@ -266,8 +261,8 @@ export default function localSpotlightRanking(pi: ExtensionAPI): void {
 				await apply(settings, ctx);
 				ctx.ui.notify(`Local Spotlight Ranking model: ${action}${isOn() ? "" : " (ranking is off)"}.`, "info");
 			} else if (action === "status") {
-				const server = (await serverState()) ?? "not running";
-				ctx.ui.notify(`Local Spotlight Ranking is ${isOn() ? "on" : "off"} with ${choice(settings).model}; server ${server}${runningModel ? ` (${runningModel})` : ""}${servedBy ? ` via ${servedBy}` : ""}.`, "info");
+				const server = await serverState();
+				ctx.ui.notify(`Local Spotlight Ranking is ${isOn() ? "on" : "off"} with ${choice(settings).model}; server ${server?.state ?? "not running"}${server?.model ? ` (${server.model})` : ""}${server?.via ? ` via ${server.via}` : ""}.`, "info");
 			} else {
 				ctx.ui.notify(`Usage: /${COMMAND} on|off|status|MODEL, where MODEL is ${models.join(", ")}`, "warning");
 			}

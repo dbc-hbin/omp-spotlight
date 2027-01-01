@@ -6,18 +6,16 @@ import mmap
 import os
 import re
 import tempfile
-from array import array
+import zlib
 from bisect import bisect_left
 from functools import lru_cache
 from heapq import heappop, heappush
-from itertools import accumulate
 from pathlib import Path
 
+from sunbeam_bpe import SCALARS, VOCAB, build_index
 
 _SOURCE = "ab26b2add729e6f645bd869f228f14190a06615538f3be6f7786f33d13d78ad2"
 _PACKED = "930c4d023336c1e7228afe82f5bf3e6b888a0aa0f7eaf0284ff02de6a32e59c4"
-_VOCAB = 1 << 18
-_SCALARS = 0x110000
 _MAX_GPU_SEGMENTS = 8192  # Includes the prefix and question when dispatched together.
 _NO_MERGE = (1 << 19, 0)  # Higher than every packed 19-bit priority.
 
@@ -40,33 +38,26 @@ def _source(path: Path) -> mmap.mmap:
     return data
 
 
-def _pack(source: mmap.mmap, path: Path) -> None:
-    spec = json.loads(source[:])
-    vocab = spec["model"]["vocab"]
-    specials = {x["content"]: x["id"] for x in spec["added_tokens"]}
-    chars = array("I", [0]) * _SCALARS
-    for text, token in vocab.items():
-        if len(text) == 1:
-            chars[ord(text)] = token
-    # The only normalizer replaces ASCII spaces, before splitting on ASCII spaces.
-    chars[32] = chars[ord("▁")]
-
-    # CSR by left token, sorted by right token. Each record stores 18 bits of
-    # right id, 19 bits of priority and 18 bits of result id, in that order.
-    starts = array("I", [0]) * (_VOCAB + 1)
-    rows = []
-    for rank, (left, right) in enumerate(spec["model"]["merges"]):
-        starts[vocab[left] + 1] += 1
-        rows.append((vocab[left], (vocab[right] << 37) | (rank << 18) | vocab[left + right]))
-
+def _install_index(source: mmap.mmap, path: Path) -> None:
+    """Install the verified index atomically, including on source-only installations."""
+    bundle = Path(__file__).with_name("sunbeam_bpe.bin.zlib")
+    if bundle.is_file():
+        codec = zlib.decompressobj()
+        try:
+            data = codec.decompress(bundle.read_bytes(), 10 << 20)
+        except zlib.error as error:
+            raise TokenizerMismatch(f"Invalid compressed tokenizer index: {bundle}") from error
+        if not codec.eof or codec.unused_data:
+            raise TokenizerMismatch(f"Invalid compressed tokenizer stream: {bundle}")
+    else:
+        data = build_index(source)
+    if hashlib.sha256(data).hexdigest() != _PACKED:
+        raise TokenizerMismatch("Unexpected Sunbeam tokenizer index digest")
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         dest = Path(tmp) / path.name
-        with dest.open("wb") as f:
+        with dest.open("xb") as f:
             os.fchmod(f.fileno(), 0o600)
-            f.write(json.dumps(specials).encode() + b"\n")
-            chars.tofile(f)
-            array("I", accumulate(starts)).tofile(f)
-            array("Q", (item for _, item in sorted(rows))).tofile(f)
+            f.write(data)
         dest.replace(path)
 
 
@@ -102,7 +93,7 @@ class CompactTokenizer:
         with _source(self._path) as source:
             if not path.exists():
                 root.mkdir(mode=0o700, parents=True, exist_ok=True)
-                _pack(source, path)
+                _install_index(source, path)
         with path.open("rb") as f:
             data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         if hashlib.sha256(data).hexdigest() != _PACKED:
@@ -113,16 +104,16 @@ class CompactTokenizer:
         self._special = re.compile("(" + "|".join(map(re.escape, names)) + ")")
         self._metal = None
         tables = memoryview(data)[data.tell():]
-        end = (_SCALARS + _VOCAB + 1) * 4
-        self._chars = tables[:_SCALARS * 4].cast("I")
-        self._starts = tables[_SCALARS * 4:end].cast("I")
+        end = (SCALARS + VOCAB + 1) * 4
+        self._chars = tables[:SCALARS * 4].cast("I")
+        self._starts = tables[SCALARS * 4:end].cast("I")
         self._rows = tables[end:].cast("Q")
 
     def _pair(self, left: int, right: int) -> tuple[int, int] | None:
         end = self._starts[left + 1]
         i = bisect_left(self._rows, right << 37, self._starts[left], end)
         if i < end and (row := self._rows[i]) >> 37 == right:
-            return (row >> 18) & ((1 << 19) - 1), row & (_VOCAB - 1)
+            return (row >> 18) & ((1 << 19) - 1), row & (VOCAB - 1)
         return None
 
     def _bpe(self, text, pair):

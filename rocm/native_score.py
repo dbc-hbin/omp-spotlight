@@ -11,9 +11,10 @@ from tokenizers import Tokenizer
 
 import model
 from burst_model import Model
+from joint_readout import Domain, Factors, ProjectionError, compose, correct
 from model import DEFAULT, REVISION
 from native_head import Head
-from ranking import WINDOW_TOKENS, readout_profile
+from ranking import LINE_PROBE, WINDOW_TOKENS, readout_profile
 
 ROOT = Path(model.__file__).resolve().parent
 PREFIX = "\n\n---\nFind all lines relevant to the following query:\n"
@@ -56,11 +57,11 @@ def adapters(name: str, head_hash: str):
             or meta.get("head_sha256") != head_hash
             or set(f.keys()) != shapes.keys()
         ):
-            raise ValueError(f"Adapter mismatch: {name}")
+            raise ProjectionError(f"Adapter mismatch: {name}")
         names = f.keys()
         tensors = {k: f.get_tensor(k) for k in names}
     if any(t.shape != shapes[k] or t.dtype != np.float32 or not np.isfinite(t).all() for k, t in tensors.items()):
-        raise ValueError(f"Invalid LoRA tensor in {name}")
+        raise ProjectionError(f"Invalid LoRA tensor in {name}")
     return tensors
 
 
@@ -74,6 +75,7 @@ class Scorer:
         self.head = Head(ROOT, folder, depth)
         self.depth = depth
         self.profiles = {"base": {}}
+        self.joint: dict[tuple[Domain, str], tuple[Factors, np.ndarray]] = {}
         if depth == 15:
             digest = hashlib.sha256((ROOT / "spotlight_medium.safetensors").read_bytes()).hexdigest()
             multi = adapters("spotlight_multifile.safetensors", digest)
@@ -183,13 +185,34 @@ class Scorer:
         finally:
             g.release()
 
-    def score(self, items, probes, context="", deadline=None):
+    def score(
+        self, items: list[str], probes: list[str], context: str | None = "", deadline: float | None = None,
+        *, recall: Domain | None = None,
+    ) -> tuple[list[list[float]], int]:
+        """Keep ordinary and primed requests separate from explicit recall results."""
+        if recall is not None:
+            if recall not in ("code", "search"):
+                raise ProjectionError("Recall domain must be code or search", recall)
+            if self.depth != 15:
+                raise ProjectionError("Recall requires Medium (depth 15)", self.depth)
+            if probes != [LINE_PROBE] or not isinstance(context, str) or not context.strip():
+                raise ProjectionError("Recall requires one LINE_PROBE and nonempty task context", recall)
         profile = self._profile(items, probes, context)
         key = document_key(items)
         request = (key, profile, context, tuple(probes))
+        if recall is not None:
+            request = (*request, recall)
         if request in self.results:
             self.results.move_to_end(request)
             return self.results[request]
+        weights = self.profiles[profile]
+        correction = None
+        peaks = []
+        if recall is not None:
+            slot = (recall, profile)
+            if slot not in self.joint:
+                self.joint[slot] = compose(recall, weights)
+            weights, correction = self.joint[slot]
         prompts = [
             self.prefix + self.encode((f"{context}\n{p}" if context else p) + SUFFIX)[-2048:] for p in probes
         ]
@@ -200,12 +223,16 @@ class Scorer:
                 for prompt, answer in zip(prompts, answers, strict=True):
                     inputs = [(counts, ids, cache)]
                     self.backbone.reserve(inputs, prompt)
-                    (features,) = self.backbone.batch(inputs, prompt, len(self.prefix), self.profiles[profile])
+                    (features,) = self.backbone.batch(inputs, prompt, len(self.prefix), weights)
                     answer.extend(self.head.classify(features, counts, profile).tolist())
+                    if correction is not None:
+                        peaks.append(np.concatenate([layer[:, :8] for layer in features], axis=1))
                     tokens += len(ids) + len(prompt)
                     if deadline is not None and time.monotonic() > deadline:
                         raise TimeoutError(f"scored {end}/{len(items)} items")
         finally:
             g.release()
+        if correction is not None:
+            answers[0] = correct(answers[0], peaks, correction)
         self.keep_result(request, answers, tokens)
         return answers, tokens

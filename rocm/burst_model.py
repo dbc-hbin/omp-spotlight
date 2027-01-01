@@ -6,6 +6,7 @@ import numpy as np
 
 import features
 from device import GPU, I
+from joint_readout import ProjectionError
 from projections import Inputs, attend, project, read_pack
 
 
@@ -27,6 +28,9 @@ class Model:
         # Only High retains both source KV pairs per document across layers.
         persistent = scratch = 0
         high = self.depth == 20
+        if self.depth == 15:
+            # Five Medium Q/V pairs, up to rank 12 (base + recall), shared by all jobs.
+            persistent += 4 * 12 * (5 * 1536 + 4096 + 512 + 2048 + 256 + 4096)
         for _, ids, cache in docs:
             tokens = prompt if cache else ids + prompt
             rows = len(tokens)
@@ -44,7 +48,7 @@ class Model:
         cap, saving = (320, 37) if high else (220, 25)
         self.g.begin(mib if mib <= 188 else min(cap, max(189, mib - saving)))
 
-    def prepare(self, ids, query, plen, weights, cache, counts, allow_prefix):
+    def prepare(self, ids, query, plen, weights, rank, cache, counts, allow_prefix):
         g = self.g
         n = len(ids)
         cold = not cache
@@ -114,6 +118,7 @@ class Model:
                     weights[key + ".a"],
                     weights[key + ".b"],
                     I(width),
+                    I(rank),
                 )
 
             if owner in shared:
@@ -216,9 +221,13 @@ class Model:
         """One DMA transfer per layer; KV, causal masks and heads stay per-document."""
         g = self.g
         g.offset = 0
+        ranks = {v.shape[1] if k.endswith(".a") else v.shape[0] for k, v in adapt.items()}
+        if adapt and (len(ranks) != 1 or not ranks <= {4, 8, 12}):
+            raise ProjectionError(f"Unsupported LoRA ranks: {ranks}")
+        rank = next(iter(ranks), 0)
         weights = {k: g.upload(v) for k, v in adapt.items()}
         jobs = [
-            self.prepare(ids, query, plen, weights, cache, counts, len(docs) == 1) for counts, ids, cache in docs
+            self.prepare(ids, query, plen, weights, rank, cache, counts, len(docs) == 1) for counts, ids, cache in docs
         ]
         rows = sum(len(query) + (0 if cache else len(ids)) for _, ids, cache in docs)
         mark = None

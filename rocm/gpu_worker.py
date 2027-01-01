@@ -7,7 +7,7 @@ from functools import cache
 from pathlib import Path
 
 from backend import BACKEND
-from ranking import score_search, search_documents
+from ranking import LINE_PROBE, context_of, score_search, search_documents
 
 
 def prepare(log: bool, depth: int) -> int:
@@ -36,6 +36,15 @@ def warm():
 def park():
     scorer().park()
     print("parked: CPU cache cleared", flush=True)
+
+
+def rank_recall(domain: str, query: str, lines: list[str], deadline: float):
+    """Match the MLX reranker. A grep-shaped result is still one recall document."""
+    if time.monotonic() >= deadline:
+        raise TimeoutError("queue deadline")
+    context = context_of({"task": query}, "read" if domain == "code" else "grep")
+    (scores,), tokens = scorer().score(lines, [LINE_PROBE], context, deadline, recall=domain)
+    return {"domain": domain, "scores": scores, "tokens": tokens}
 
 
 def rank(items, probes, context, query, deadline):

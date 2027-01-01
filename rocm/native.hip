@@ -160,19 +160,30 @@ extern "C" __global__ void layer_gate(bf16* gate,const bf16* extra,const int* id
     gate[i]=narrow(widen(narrow(.5f*z*(1.f+tanhf(.7978845608f*z*(1.f+.044715f*z*z)))))*widen(extra[j]));
 }
 
-extern "C" __global__ void delta(bf16* out,const bf16* x,const float* a,const float* b,int width) {
-    __shared__ float sums[4][8];
-    float z[4]={};int t=threadIdx.x;
+template<int Rank>
+__device__ __forceinline__ void delta_row(bf16* out,const bf16* x,const float* a,const float* b,int width) {
+    __shared__ float sums[Rank][8];
+    float z[Rank]={};int t=threadIdx.x;
     for(int i=t;i<1536;i+=256){
         float v=widen(x[blockIdx.x*1536+i]);
-        for(int r=0;r<4;++r) z[r]+=v*a[4*i+r];
+        #pragma unroll
+        for(int r=0;r<Rank;++r) z[r]+=v*a[Rank*i+r];
     }
-    for(int r=0;r<4;r++)z[r]=reduce<false,256>(z[r],sums[r]);
+    #pragma unroll
+    for(int r=0;r<Rank;r++)z[r]=reduce<false,256>(z[r],sums[r]);
     for(int i=t;i<width;i+=256){
         int idx=blockIdx.x*width+i;
-        float d=0;for(int r=0;r<4;++r)d+=z[r]*b[r*width+i];
+        float d=0;
+        #pragma unroll
+        for(int r=0;r<Rank;++r)d+=z[r]*b[r*width+i];
         out[idx]=narrow(widen(out[idx])+d);
     }
+}
+
+extern "C" __global__ void delta(bf16* out,const bf16* x,const float* a,const float* b,int width,int rank) {
+    if(rank==4) delta_row<4>(out,x,a,b,width);
+    else if(rank==8) delta_row<8>(out,x,a,b,width);
+    else delta_row<12>(out,x,a,b,width);
 }
 
 // All eight Q heads share K and V. Blocks of 16 positions by 64 keys;

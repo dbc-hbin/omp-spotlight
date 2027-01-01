@@ -44,10 +44,17 @@ def _fit_block(weight: mx.array, group: int) -> tuple[mx.array, mx.array, mx.arr
 
 def _fit_linear(weight: mx.array, group: int) -> tuple[mx.array, ...]:
     """Bound temporary FP32 storage during the one-time conversion."""
+    if group == 32 and weight.dtype == mx.bfloat16 and mx.default_device() == mx.gpu and mx.metal.is_available():
+        from sunbeam_fit_metal import fit32
+
+        return fit32(weight)
     chunks = []
     for start in range(0, weight.shape[0], 256):
         block = _fit_block(weight[start:start + 256], group)
-        mx.eval(block)
+        # Keep one block queued behind the active block, not the entire matrix.
+        mx.async_eval(block)
+        if chunks:
+            mx.eval(chunks[-1])
         chunks.append(block)
     return tuple(mx.concatenate(parts) for parts in zip(*chunks, strict=True))
 
@@ -112,11 +119,18 @@ def _write_rows(f, path, shape, width, group):
     import numpy as np
 
     with path.open("wb") as out:
+        pending = None
         for start in range(0, shape[0], 2048):
             size = min(2048, shape[0] - start)
             rows = np.fromfile(f, np.uint16, size * shape[1]).reshape(size, shape[1])
             parts = mx.quantize(mx.array(rows[:, :width]).view(mx.bfloat16), group, 4)
-            np.asarray(mx.concatenate([x.view(mx.uint16) for x in parts], axis=1)).tofile(out)
+            packed = mx.concatenate([x.view(mx.uint16) for x in parts], axis=1)
+            mx.async_eval(packed)
+            if pending is not None:
+                np.asarray(pending).tofile(out)
+            pending = packed
+        if pending is not None:
+            np.asarray(pending).tofile(out)
 
 
 def _convert(model, shards, dest, depth, group, columns):
@@ -249,20 +263,16 @@ def _map_blocks(model: TinyModel, path: Path) -> None:
             model.layers[i].pages = pages
 
 
-def load_packed(model: TinyModel, folder: Path, depth: int, group_size: int) -> None:
-    """Load a sliced, uninitialized backbone, preserving its full-depth KV sharing map."""
-    if group_size not in (32, 64) or depth != len(model.layers):
-        raise CheckpointError("Expected a depth-sliced backbone and affine group size 32 or 64")
-
-    # The terminal global layer supplies only query/key features, never new hidden states.
-    last = model.layers[-1]
-    for name in last.keys() - {"input_layernorm", "self_attn"}:
-        del last[name]
-    del last.self_attn.o_proj
-    if last.self_attn.has_kv:
-        del last.self_attn.v_proj
-    columns = (depth - 1) * model.hidden_size_per_layer_input
+def _packed_folder(model: TinyModel, folder: Path, group_size: int, columns: int) -> Path:
+    """Use the released Medium pack in place, or cache a conversion of the original shards."""
+    depth = len(model.layers)
     shards = sorted(folder.glob("model-*.safetensors"))
+    if not shards and (folder / "model.safetensors").is_file():
+        if (depth, group_size) != (15, 32):
+            raise CheckpointError("The Medium pack requires depth 15 and group size 32")
+        return folder
+    if not shards:
+        raise CheckpointError(f"No Sunbeam model shards in {folder}")
     identity = [str(folder.resolve()), mx.__version__, (folder / "sunbeam_config.json").read_text()]
     for path in shards:
         st = path.stat()
@@ -278,7 +288,23 @@ def load_packed(model: TinyModel, folder: Path, depth: int, group_size: int) -> 
                 with tempfile.TemporaryDirectory(dir=root) as tmp:
                     _convert(model, shards, Path(tmp), depth, group_size, columns)
                     Path(tmp).rename(cache)
+    return cache
 
+
+def load_packed(model: TinyModel, folder: Path, depth: int, group_size: int) -> None:
+    """Load a sliced, uninitialized backbone, preserving its full-depth KV sharing map."""
+    if group_size not in (32, 64) or depth != len(model.layers):
+        raise CheckpointError("Expected a depth-sliced backbone and affine group size 32 or 64")
+
+    # The terminal global layer supplies only query/key features, never new hidden states.
+    last = model.layers[-1]
+    for name in last.keys() - {"input_layernorm", "self_attn"}:
+        del last[name]
+    del last.self_attn.o_proj
+    if last.self_attn.has_kv:
+        del last.self_attn.v_proj
+    columns = (depth - 1) * model.hidden_size_per_layer_input
+    cache = _packed_folder(model, folder, group_size, columns)
     model.per_layer_model_projection.weight = model.per_layer_model_projection.weight[:columns]
     model.embed_tokens = _Rows(cache / "embed_tokens.weight", model.vocab_size, model.config.hidden_size, group_size)
     model.embed_tokens_per_layer = _Rows(cache / "embed_tokens_per_layer.weight",

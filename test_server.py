@@ -87,6 +87,7 @@ def ask(item):
 class ServerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(patch.object(server, "local_medium", return_value=None))
         cls.enterClassContext(patch.object(server, "fetch", stub_fetch))
         cls.enterClassContext(patch.object(server, "SunbeamWorker", StubWorker))
         threading.Thread(target=server.main, args=(model.DEFAULT,), daemon=True).start()

@@ -6,7 +6,9 @@
 
 `omp plugin list`에는 Mac에서 `omp-spotlight-mlx`, Windows에서 `omp-spotlight-rocm`으로 표시됩니다. **CUDA도 같은 Windows 플러그인을 사용합니다.** NVIDIA GPU에서는 아직 실제 채점과 성능을 검증하지 않았습니다.
 
-Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA를 사용합니다. 저장소에 포함된 `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors`는 보정 가중치입니다. 서버와 같은 폴더에 두세요. **Mac은 첫 실행에 기본 모델을 내려받고, Windows는 미리 변환한 모델 파일이 필요합니다.**
+**[Hugging Face에서 Medium 4비트 가중치 받기](https://huggingface.co/dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit)** · 약 1.21GB · 로그인 불필요
+
+공개 팩에는 15층 G32 백본, 임베딩, 토크나이저, 채점 헤드와 LoRA가 들어 있습니다. Mac과 Windows에서 같은 팩을 사용합니다. 서버는 저장소에 포함된 `spotlight_*.safetensors`와 `recall/`의 보정 가중치를 사용합니다. 공개 팩의 보정 가중치와 내용이 같으므로 따로 교체할 필요가 없습니다.
 
 공개 Python 패키지 12개의 다중 파일 검색 180건에서, 필요한 근거 줄이 모두 남은 검색은 보정 전 130건에서 질문 단축 후 135건, 추가 점수 보정 후 140건으로 늘었습니다. 최종 출력은 원문 692,866토큰에서 93,832토큰으로 **86.46%** 줄었습니다. 같은 로컬 모델과 omp 19.8.15의 기본 출력 선택기로 비교한 근거 보존 실험이며, 최종 답변 정확도나 omp 본체의 선택기 변경 결과가 아닙니다. 아래 [기존 도구 출력 측정](#실제-도구-출력-비교)은 이전 버전의 별도 표본입니다.
 
@@ -14,10 +16,11 @@ Medium 서버는 학습한 채점 헤드와 질문 쪽에만 적용하는 LoRA�
 
 ## Mac에서 로그 한 개로 실행하기
 
-Apple Silicon Mac과 [uv](https://docs.astral.sh/uv/)가 필요합니다. 저장소의 `.python-version`은 실험에 사용한 Python 3.11을 선택합니다. 다음 명령은 저장소 루트에서 실행합니다. 처음에는 Hugging Face에서 원본 모델 약 5.3GB를 내려받고 4비트 파일을 만듭니다. 다운로드와 변환 시간은 아래 추론 수치에 포함하지 않았습니다.
+Apple Silicon Mac과 [uv](https://docs.astral.sh/uv/)가 필요합니다. 저장소 루트에서 [HF CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)로 아래 리비전을 받으면 원본 약 5.3GB를 내려받거나 변환할 필요가 없습니다. `hf`가 없다면 `uv tool install huggingface-hub`로 설치하세요.
 
 ```sh
-uv run --python cpython-3.11-macos-aarch64-none --script inference_mlx.py --effort medium --4bit \
+hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision 99f8ce5191c0b8676464286ed9d197be8e9d0af2 --local-dir ./medium-g32
+uv run --python cpython-3.11-macos-aarch64-none --script inference_mlx.py --model ./medium-g32 --effort medium --4bit \
   --query 'What prevented login?' --file /dev/stdin <<'EOF'
 connected
 JWT expired: login failed
@@ -32,11 +35,11 @@ Sunbeam 1 Tiny (medium) | max_ev=0.7346 | kept 1/3 lines
    2 [0.83] | JWT expired: login failed
 ```
 
-`--file`에 실제 로그 경로를 넣어도 됩니다. `--effort`는 `low`, `medium`, `high` 중 하나입니다. CLI 기본값은 `high`와 BF16입니다. 위 명령은 Medium과 4비트를 명시합니다. 변환한 파일은 `$XDG_CACHE_HOME/omp-local-spotlight`에 저장하며 기본 경로는 `~/.cache/omp-local-spotlight`입니다.
+`--file`에 실제 로그 경로를 넣어도 됩니다. CLI 기본값은 `high`와 BF16입니다. Low, High, BF16 또는 8비트를 사용하려면 `--model ./medium-g32`를 빼고 원본 체크포인트를 사용하세요. 원본에서 변환한 파일의 기본 경로는 `~/.cache/omp-local-spotlight`입니다.
 
 ## Mac에서 omp에 연결하기
 
-확장과 HTTP 서버는 Apple Silicon에서 **Sunbeam 1 Tiny 4비트**만 실행합니다. Low, Medium, High는 같은 체크포인트를 사용합니다. 새 설치에서는 로컬 랭킹이 꺼져 있고 기본값은 Medium입니다. 위의 독립 CLI에서는 BF16과 `--8bit`도 사용할 수 있습니다.
+확장과 HTTP 서버는 Apple Silicon에서 **Sunbeam 1 Tiny 4비트**만 실행합니다. 기본값은 Medium이며 새 설치에서는 랭킹이 꺼져 있습니다. Medium 서버는 위에서 받은 `medium-g32/`를 우선 사용합니다. 이 폴더가 없거나 Low 또는 High를 선택하면 기존처럼 원본 체크포인트를 사용합니다.
 
 | 설정 단계 | `/local-spotlight-ranking`에 전달할 모델 ID |
 | --- | --- |
@@ -50,6 +53,8 @@ Sunbeam 1 Tiny (medium) | max_ev=0.7346 | kept 1/3 lines
 omp plugin link "$PWD"
 omp plugin doctor
 ```
+
+컴팩션 후 생략된 근거 줄을 복원하려면 저장소 루트에서 `omp -e "$PWD/recall/index.ts"`로 세션을 시작하세요. 이 확장은 기본 플러그인과 별개입니다. Mac에서 코드·검색용 Rank-8 LoRA를 사용하려면 먼저 `uv sync --locked`로 Python 환경을 준비하고 Medium 팩을 설치하세요.
 
 새 omp 세션에서 모델을 먼저 선택하고 랭킹을 켭니다.
 
@@ -94,7 +99,16 @@ Windows에서는 GPU 제조사와 관계없이 [rocm/](rocm/)의 서버와 `rocm
 
 ### 1. 4비트 모델 파일 준비
 
-Windows 서버에는 모델 변환기가 없습니다. 이미 변환한 파일이 없다면 Apple Silicon Mac에서 저장소 루트로 이동해 다음 명령을 실행합니다. 원본을 한 번 받아 세 단계의 캐시를 만들고, PC로 옮길 파일의 위치를 출력합니다.
+**Medium만 사용한다면 Mac이 필요 없습니다.** [HF CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)를 설치한 뒤 저장소 루트의 PowerShell에서 실행하세요. 다운로드가 끝나면 2단계로 넘어갑니다.
+
+```powershell
+hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision 99f8ce5191c0b8676464286ed9d197be8e9d0af2 --local-dir .\rocm\medium-g32
+if ($LASTEXITCODE -ne 0) { throw "HF download failed" }
+New-Item -ItemType Directory -Force .\rocm\checkpoint | Out-Null
+Copy-Item .\rocm\medium-g32\tokenizer.json, .\rocm\medium-g32\sunbeam_heads.safetensors -Destination .\rocm\checkpoint\
+```
+
+**Low 또는 High도 사용할 때**는 해당 단계의 팩을 따로 준비합니다. Windows 서버에는 변환기가 없습니다. Apple Silicon Mac의 저장소 루트에서 다음 명령을 실행하면 원본 체크포인트로 세 단계의 캐시를 만들고 PC로 옮길 파일의 위치를 출력합니다.
 
 ```sh
 uv run --frozen python - <<'PY'
@@ -128,10 +142,14 @@ PowerShell에서 저장소 루트로 이동합니다. 루트의 공통 모듈과
 
 ```powershell
 Copy-Item .\ranking.py, .\preferred.py, .\spotlight_*.safetensors -Destination .\rocm\
+New-Item -ItemType Directory -Force .\rocm\recall | Out-Null
+Copy-Item .\recall\*.ts, .\recall\adapter.py, .\recall\*.safetensors, .\recall\weights.json -Destination .\rocm\recall\
 Set-Location .\rocm
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install numpy safetensors tokenizers zstandard
 ```
+
+`recall\`을 설치하면 플러그인이 Medium에서 컴팩션 후 근거 복원을 자동으로 켭니다. 코드·검색 후보가 여러 줄일 때 해당 Rank-8 LoRA와 판독 헤드를 적용합니다. 복원 후보는 이 PC에서만 채점하며, `Preferred Server`로 보내지 않습니다. 기존 설치를 갱신할 때는 서버와 플러그인을 함께 갱신하고 다시 시작하세요.
 
 이제 GPU에 맞는 런타임 **하나**를 준비하세요. 두 경로 모두 PyTorch가 필요하지 않습니다.
 

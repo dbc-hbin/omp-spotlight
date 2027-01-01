@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import zstandard
 
-from model import DEFAULT, MODELS, SUNBEAM, fetch
+from model import DEFAULT, MODELS, SUNBEAM, fetch, local_medium
 from preferred import FORWARDED, Preferred
 from ranking import FIELD_CHARS, LINE_PROBE, context_of, score_search, search_documents
 from sunbeam_worker import SunbeamWorker
@@ -191,7 +191,7 @@ def main(model: str, host: str = "127.0.0.1", prefer: str | None = None) -> None
     if not prefer:
         server.need_model.set()
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    folder = fetch(server.report)
+    folder = local_medium(model) or fetch(server.report)
     # The preferred machine may do all the work, so GPU memory is taken only when this one has to.
     while not server.need_model.wait(30):
         if server.idle():

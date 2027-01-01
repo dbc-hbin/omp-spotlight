@@ -9,10 +9,27 @@ REVISION: Final = "a6d6fd088b6dd351fcf74deec42318e86d4e2c72"
 EFFORTS: Final = ("low", "medium", "high")
 MODELS: Final = tuple(f"mlx-sunbeam-{level}-4bit" for level in EFFORTS)
 DEFAULT: Final = "mlx-sunbeam-medium-4bit"
+MEDIUM_PACK: Final = Path(__file__).resolve().with_name("medium-g32")
+_COMMON: Final = ("sunbeam_config.json", "tokenizer.json", "sunbeam_heads.safetensors")
 _FILES: Final = (
-    "sunbeam_config.json", "tokenizer.json", "sunbeam_heads.safetensors",
+    *_COMMON,
     "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors",
 )
+
+
+def local_medium(choice: str) -> Path | None:
+    """Only an absent pack permits falling back to the original Medium checkpoint."""
+    if choice != DEFAULT:
+        return None
+    try:
+        MEDIUM_PACK.lstat()
+    except FileNotFoundError:
+        return None
+    for name in (*_COMMON, "model.safetensors", "embed_tokens.weight", "embed_tokens_per_layer.weight"):
+        path = MEDIUM_PACK / name
+        if not path.is_file():
+            raise FileNotFoundError(f"Incomplete Medium pack: missing {path}")
+    return MEDIUM_PACK
 
 
 def fetch(report: Callable[[str], None] | None = None) -> Path:
