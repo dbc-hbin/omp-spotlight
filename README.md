@@ -6,20 +6,50 @@
 
 `omp plugin list`에는 Mac에서 `omp-spotlight-mlx`, Windows에서 `omp-spotlight-rocm`으로 표시됩니다. **CUDA도 같은 Windows 플러그인을 사용합니다.** NVIDIA GPU에서는 아직 실제 채점과 성능을 검증하지 않았습니다.
 
-**[Hugging Face에서 Medium 4비트 가중치 받기](https://huggingface.co/dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit)** · 약 1.21GB · 로그인 불필요
+**[Hugging Face에서 Medium 4비트 가중치 받기](https://huggingface.co/dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit/tree/beca7e2c048ef754d98fb52f5bd0ee8a30d81e88)** · 약 1.21GB · 로그인 불필요
 
-공개 팩에는 15층 G32 백본, 임베딩, 토크나이저, 채점 헤드와 LoRA가 들어 있습니다. Mac과 Windows에서 같은 팩을 사용합니다. 서버는 저장소에 포함된 `spotlight_*.safetensors`와 `recall/`의 보정 가중치를 사용합니다. 공개 팩의 보정 가중치와 내용이 같으므로 따로 교체할 필요가 없습니다.
+Mac과 Windows의 Medium 서버는 같은 15층 G32 팩을 사용합니다. **이번에 추가한 가중치는 다음 편집 위치를 예측하는 Recall 헤드와 Adaptive 압축용 헤드입니다.** 기존 4비트 백본과 LoRA는 바뀌지 않았습니다. [Model weights](#model-weights) · [Compaction benchmarks](#adaptive-compaction-benchmarks)
 
-공개 Python 패키지 12개의 다중 파일 검색 180건에서, 필요한 근거 줄이 모두 남은 검색은 보정 전 130건에서 질문 단축 후 135건, 추가 점수 보정 후 140건으로 늘었습니다. 최종 출력은 원문 692,866토큰에서 93,832토큰으로 **86.46%** 줄었습니다. 같은 로컬 모델과 omp 19.8.15의 기본 출력 선택기로 비교한 근거 보존 실험이며, 최종 답변 정확도나 omp 본체의 선택기 변경 결과가 아닙니다. 아래 [기존 도구 출력 측정](#실제-도구-출력-비교)은 이전 버전의 별도 표본입니다.
+Downloading the pack does **not** replace OMP's compactor. The HTTP server ranks items. The optional [Adaptive SDK planner](#adaptive-sdk-planner) also needs the original tool results and the context budget, neither of which the ranking endpoint receives.
 
 > Sunbeam 원본과 이식한 부분에는 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)이 적용됩니다. 비상업적 용도로만 사용하세요. 원본 모델 가중치는 저장소에 포함하지 않습니다.
+
+## Model weights
+
+Download `dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit` using the pinned [Mac](#mac에서-로그-한-개로-실행하기) or [Windows](#windows에서-omp에-연결하기) command below. Paths in this table are relative to the Hugging Face pack.
+
+| Files | Used by |
+| --- | --- |
+| `model.safetensors`, `embed_tokens.weight`, `embed_tokens_per_layer.weight` | Medium backbone: 15 layers, 4-bit linear weights, groups of 32 (G32), separate embedding tables |
+| `tokenizer.json`, `sunbeam_config.json`, `sunbeam_heads.safetensors` | Tokenizer, model configuration and native readouts |
+| `spotlight_medium.safetensors`, `spotlight_backbone.safetensors`, `spotlight_multifile.safetensors` | Calibrated Medium readout and query-side LoRA adapters |
+| `recall/code.safetensors`, `recall/search.safetensors`, `recall/weights.json` | Rank-8 code and search adapters, readout corrections and span selection |
+| `recall/edit-weights.json` | [Next-edit head](recall/edit-location.ts) for numbered source lines, used by Recall after compaction |
+| `adaptive/weights.json` | [Adaptive planner](adaptive/index.ts): 11 parameter sets for region ranking, source lines, file and read selection, continuity and budget risk |
+
+The server and Recall use the matching `spotlight_*.safetensors` and `recall/` files shipped with this repository. Adaptive loads `medium-g32/adaptive/weights.json` from the downloaded pack and [checks its SHA-256](adaptive/weights.py). Low and High require separate backbones. This is not a Transformers checkpoint.
+
+### Adaptive SDK planner
+
+This opt-in API targets **OMP 19.9.1, Bun and Apple Silicon MLX**. Run `uv sync --locked` at the repository root and download the Medium pack. Pass the installed `@oh-my-pi/pi-coding-agent` package directory, your local Medium `SpotlightRanker`, and the SDK message entries **before** compaction. The caller chooses where the ranker sends the briefs.
+
+```ts
+import { planAdaptive } from "./adaptive/index";
+
+const plan = await planAdaptive(entries, { sdk, client, targetTokens: 64_000 });
+if (plan) console.log(plan.cost, plan.items.length);
+```
+
+The supported input is one user task followed by pairs of single assistant tool calls with a string `arguments.command` and successful, uncompressed text results. The planner never runs recorded commands. It scores only the prefix, tries the native plan on a copy, then prices whole replacement messages with OMP's tokenizer. A `null` result means no supported plan was available. A result with no items means the input already fits.
+
+The example only plans. The SDK caller owns the originals, any recovery `artifactId`, and applying `plan.items` through OMP's shake delta. Recall runs separately on the projected context. Neither `omp plugin link` nor the Recall hook installs Adaptive as OMP's default compactor. The Adaptive path has not been validated on Windows.
 
 ## Mac에서 로그 한 개로 실행하기
 
 Apple Silicon Mac과 [uv](https://docs.astral.sh/uv/)가 필요합니다. 저장소 루트에서 [HF CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)로 아래 리비전을 받으면 원본 약 5.3GB를 내려받거나 변환할 필요가 없습니다. `hf`가 없다면 `uv tool install huggingface-hub`로 설치하세요.
 
 ```sh
-hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision 99f8ce5191c0b8676464286ed9d197be8e9d0af2 --local-dir ./medium-g32
+hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision beca7e2c048ef754d98fb52f5bd0ee8a30d81e88 --local-dir ./medium-g32
 uv run --python cpython-3.11-macos-aarch64-none --script inference_mlx.py --model ./medium-g32 --effort medium --4bit \
   --query 'What prevented login?' --file /dev/stdin <<'EOF'
 connected
@@ -66,7 +96,19 @@ omp plugin doctor
 
 `/settings`의 **Tools → Local Spotlight Ranking: Model**에서도 선택할 수 있습니다. `from next session`이 보이면 새 세션을 시작합니다. `spotlight-ranking: local`을 확인하세요. omp의 Spotlight 연동에는 Stencil 인증이 필요할 수 있습니다. 독립 CLI는 Stencil을 사용하지 않습니다.
 
-이 확장은 Spotlight의 줄별 관련성만 채점합니다. `find`의 최종 판정과 `eval`의 `judge()`는 omp에 설정한 Judge 모델을 그대로 사용합니다. 로컬 랭킹을 켜도 이 판정 요청은 외부로 전송될 수 있습니다.
+로컬 랭킹을 켜면 Mac의 Medium 모델은 `find`에서 파일명과 질문을 대조해 상위 10개 파일 안에서 순서를 조정합니다. `find`의 최종 판정과 `eval`의 `judge()`는 omp에 설정한 Judge 모델을 그대로 사용합니다. 로컬 랭킹을 켜도 이 판정 요청은 외부로 전송될 수 있습니다.
+
+확장은 `rg -n` 결과에서 파일 경로가 연속으로 반복되면 모델에 첫 경로만 보냅니다. 뒤따르는 `42:내용`은 같은 파일의 42번째 줄입니다. 경로를 줄여 확보한 토큰으로 검색 결과에서 생략된 줄을 복원할 수 있습니다. 복원에는 현재 세션의 `local://` 원본을 사용하며, 비밀값을 사용한 호출은 복원하지 않습니다.
+
+셸 종료 코드가 0이면 실패 로그를 추가 채점하지 않습니다. 실패한 테스트는 규칙으로 진단 메시지를 먼저 복원합니다. 반복되는 진행 줄이 많으면 로컬 Sunbeam과 테스트 로그 전용 헤드로 최대 48줄을 채점합니다.
+
+반복이 적은 테스트 로그와 일반 Bash 실패 출력에서도 OMP가 줄을 생략했다면 [누락 위험 헤드](recall/omission.ts)가 질문과 표시된 줄, 생략된 줄을 비교합니다. 누락 위험이 높고 기존 줄을 유지한 채 예산에 들어갈 후보가 있을 때만 Medium으로 추가 채점합니다. `…N…`은 원문에서 N줄을 생략한 표시입니다. 전체 내용은 마지막 `local://` 주소에서 읽을 수 있습니다. 로컬 채점을 사용할 수 없으면 기존 결과를 유지합니다.
+
+pytest 실패 목록에서는 이미 보이는 줄의 공통 경로를 묶어 생략된 실패 줄을 원문 그대로 더 보여 줄 수 있습니다. 모델 문맥의 `[prepend to next N lines]` 뒤에 나온 접두사는 바로 다음 N줄에만 적용됩니다. 저장된 도구 출력과 원문 줄 번호는 바뀌지 않습니다.
+
+일반 Bash 출력에서도 종료 코드와 관계없이 테스트 진행률, 예외 스택, 설치 결과처럼 구조가 분명한 구간은 기존 토큰 범위 안에서 복원합니다. `↺42:46`은 같은 문맥에 이미 나온 원문 42~46줄을 반복한다는 뜻이며, `↺42`는 한 줄만 반복합니다. `…N…`으로 생략한 줄은 참조하지 않습니다. 테스트 이름의 `{a,b×2}`는 같은 접두사 뒤에 `a`, `b`, `b`가 이어진다는 뜻입니다. `[tests/test_{}.py→%79]` 아래의 `example..F.75`는 `tests/test_example.py`의 결과 `..F.`와 79열에서 끝나는 `[ 75%]`를 나타냅니다.
+
+pandas 비교 결과에서 긴 숫자 배열이 잘리면 원본의 인덱스와 양쪽 값을 대조합니다. 원문이 토큰 예산을 넘으면 `인덱스:공통부분{왼쪽|오른쪽}` 형태로 표시합니다. 예를 들어 `3:123.45{6|7}`은 인덱스 3의 값이 각각 `123.456`, `123.457`이라는 뜻입니다. 값이 같으면 한 번만 표시하고 숫자는 반올림하지 않습니다.
 
 로컬 랭킹을 켜 두면 omp가 시작할 때 `127.0.0.1:8791`의 서버를 확인하고, 없으면 실행합니다. 여러 세션이 서버 하나를 공유합니다. 약 60초 동안 로컬 채점 요청이 없으면 추론 워커가 종료되어 모델 메모리와 문서 캐시를 반환합니다. 다음 요청에서 모델을 다시 불러옵니다.
 
@@ -102,7 +144,7 @@ Windows에서는 GPU 제조사와 관계없이 [rocm/](rocm/)의 서버와 `rocm
 **Medium만 사용한다면 Mac이 필요 없습니다.** [HF CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)를 설치한 뒤 저장소 루트의 PowerShell에서 실행하세요. 다운로드가 끝나면 2단계로 넘어갑니다.
 
 ```powershell
-hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision 99f8ce5191c0b8676464286ed9d197be8e9d0af2 --local-dir .\rocm\medium-g32
+hf download dbcdhb/sunbeam-1-tiny-omp-spotlight-4bit --revision beca7e2c048ef754d98fb52f5bd0ee8a30d81e88 --local-dir .\rocm\medium-g32
 if ($LASTEXITCODE -ne 0) { throw "HF download failed" }
 New-Item -ItemType Directory -Force .\rocm\checkpoint | Out-Null
 Copy-Item .\rocm\medium-g32\tokenizer.json, .\rocm\medium-g32\sunbeam_heads.safetensors -Destination .\rocm\checkpoint\
@@ -143,7 +185,7 @@ PowerShell에서 저장소 루트로 이동합니다. 루트의 공통 모듈과
 ```powershell
 Copy-Item .\ranking.py, .\preferred.py, .\spotlight_*.safetensors -Destination .\rocm\
 New-Item -ItemType Directory -Force .\rocm\recall | Out-Null
-Copy-Item .\recall\*.ts, .\recall\adapter.py, .\recall\*.safetensors, .\recall\weights.json -Destination .\rocm\recall\
+Copy-Item .\recall\*.ts, .\recall\adapter.py, .\recall\*.safetensors, .\recall\weights.json, .\recall\edit-weights.json -Destination .\rocm\recall\
 Set-Location .\rocm
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install numpy safetensors tokenizers zstandard
@@ -201,157 +243,200 @@ GPU 백엔드를 바꾸려면 공유 서버를 쓰는 다른 세션의 작업을
 
 서버는 `127.0.0.1:8791`에서만 수신하며 여러 세션이 공유합니다. 채점과 설정 변경에는 로컬 인증이 필요합니다. 시작할 때 서버가 없으면 확장이 실행합니다. 약 12초 동안 사용하지 않으면 문서와 응답 캐시를 비우고, 45초 뒤에는 GPU 워커를 종료합니다. 다음 요청에 다시 준비합니다.
 
-### Windows 검증 결과
+### Windows validation results
 
-**CUDA**: CUDA 12.8 헤더와 Clang으로 SM80·SM90용 PTX를 생성했습니다. 두 대상 모두 26개 커널의 이름과 인수 너비가 HIP 경로와 일치했습니다. Windows NVRTC 실행, 실제 채점 결과, 속도, VRAM 사용량은 아직 검증하지 않았습니다.
+**CUDA**: Generated PTX for SM80 and SM90 using CUDA 12.8 headers and Clang. For both targets, the names and argument widths of the 26 kernels matched the HIP path. Windows NVRTC execution, actual scoring results, speed, and VRAM usage have not been verified yet.
 
-**ROCm**: Radeon RX 9070 XT에서 모델 선택 기능 추가 전후의 Medium을 같은 도구 출력 80건으로 비교했습니다. **줄 점수 14,420개와 입력 토큰 수가 모두 일치**했습니다. Mac과 이 PC의 Low·High를 각각 4건씩 비교했을 때 8건 모두 1위 줄과 입력 토큰 수가 같았지만 점수에는 차이가 있었습니다. 이 수치는 CUDA 이식 전의 측정값이며 아래 Mac 벤치마크와는 다른 표본입니다.
+**ROCm**: Compared Medium on a Radeon RX 9070 XT before and after adding model selection on the same 80 tool outputs. **All 14,420 line scores and the input token counts matched.** When comparing Low and High between the Mac and this PC on 4 cases each, all 8 cases gave the same top-1 line and input token count, but the scores differed. These numbers were measured before the CUDA port and come from a different sample from the Mac benchmarks below.
 
-## 실제 도구 출력 비교
+## Adaptive compaction benchmarks
 
-소스와 로그를 고정하고, 도구 결과를 한 번만 본 모델이 정해진 값을 모두 답할 수 있는지 비교했습니다. 일부 값만 맞힌 답은 오답으로 셌습니다.
+On **72 held-out repositories**, Adaptive kept all **577** labeled source lines and used **6.99% fewer context tokens** than the native G32 plan. All 72 sessions fit their individual budgets. This measures source evidence available before the next edit, not whether an agent solves the issue.
 
-| 같은 입력 23건 | 전달 토큰 | 원문 대비 절감률 | 남은 근거 줄 | 완전한 정답 |
+| Planner | Source positions retained | Complete sessions | Delivered tokens |
+| --- | ---: | ---: | ---: |
+| Native Spotlight + Medium G32 | 480/577 | 62/72 | 942,307 |
+| Peer (region ranking) | 577/577 | 72/72 | 954,346 |
+| FilePool (file-level allocation) | 577/577 | 72/72 | 816,876 |
+| Coherent (read and line continuity) | 577/577 | 72/72 | 847,147 |
+| **Adaptive (risk-adjusted budget)** | **577/577** | **72/72** | **876,438** |
+
+FilePool used the fewest tokens here. Adaptive spent 7.29% more than FilePool and exceeded the native plan's token count in 19 of 72 sessions. Its extra budget helped on earlier cases: it restored all 15 positions that Peer had kept and FilePool had dropped on panel B.
+
+### Earlier regression panels
+
+These panels were available during development. They are **not** additional independent tests.
+
+| Panel | G32 → Adaptive positions | Complete sessions | G32 → Adaptive tokens |
+| --- | ---: | ---: | ---: |
+| 80 SWE-Next and 18 long OpenHands prefixes | 660/792 → 792/792 | 78/98 → 98/98 | 1,534,810 → 1,382,489 |
+| OpenHands A | 579/832 → 832/832 | 83/120 → 120/120 | 986,324 → 978,001 |
+| OpenHands B | 699/974 → 974/974 | 87/120 → 120/120 | 1,031,111 → 1,009,815 |
+| Earlier validation replay | 693/771 → 771/771 | 70/88 → 88/88 | 867,609 → 823,717 |
+
+**Method.** We froze the policy before evaluating the 72 new repositories from [Nebius SWE-rebench OpenHands trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories/tree/35455389ab51bf5e2306bfd436ef72d0f98bf882). Each prefix included the task, short tool commands and full results up to, but not including, a successful edit. Only uniquely identifiable, substantive source lines from the edit's old text counted. A hit required the same tool step and line index. A complete session retained every labeled position.
+
+OMP 19.9.1 replayed the same frozen Medium G32 scores for each planner. We applied the SDK shake delta and the same Recall extension, then counted delivered tokens with OMP's tokenizer. The target was 53% of the input, rounded down, except for the 18 long prefixes with a 64,000-token target. The new inputs ranged from 8,085 to 49,674 tokens. [Aggregate counts and checkpoint hashes](bench/results/adaptive-coverage.json) exclude session contents. No billing or latency claim follows from these counts.
+
+### Tool-output answer quality (separate experiment)
+
+OMP's Synthetic provider ran `DeepSeek-V4.1-Flash-1214` on 16 selected public logs and one numeric comparison. Each item had to be correct in **both** runs. The 35 individual pairs also appeared in grouped questions, so the columns are not additive.
+
+| Input shown to DeepSeek | Exact answers | Exact numeric pairs |
+| --- | ---: | ---: |
+| Raw output | 24/24 | 35/35 |
+| Truncated output | 8/24 | 13/35 |
+| Recovered output | 24/24 | 35/35 |
+
+All 354 calls completed at a 2,048-token output limit. Earlier limits of 48, 80 or 192 tokens truncated 276 of 354 calls. The [aggregate report](bench/results/adaptive-coverage.json) keeps both runs separate. This tests the tool-output representation, **not** answers after Adaptive compaction.
+
+## Tool output comparison
+
+In a separate multi-file search benchmark on 12 public Python packages, the number of searches retaining all required evidence rose from 130/180 to 135/180 with shorter questions and to 140/180 after score calibration. OMP 19.8.15's default selector delivered 93,832 of 692,866 tokens, a reduction of **86.46%**. This measured evidence retention, not answer accuracy. The following historical comparison used different inputs.
+
+With the source and logs held fixed, we compared whether a model that sees the tool output only once can supply all the required values. We counted answers that got only some of the values right as wrong.
+
+| Same 23 inputs | Delivered tokens | Reduction vs. raw | Evidence lines kept | Fully correct answers |
 | --- | ---: | ---: | ---: | ---: |
-| 원문 | 78,588 | 0% | 46/46 | 23/23 |
-| 기존 축약 (`928c98c`) | 18,762 | 76.1% | 41/46 | 18/23 |
-| 설정값 보정 후 | 18,874 | 76.0% | 45/46 | 22/23 |
+| Raw output | 78,588 | 0% | 46/46 | 23/23 |
+| Original compaction (`928c98c`) | 18,762 | 76.1% | 41/46 | 18/23 |
+| After config-value calibration | 18,874 | 76.0% | 45/46 | 22/23 |
 
-### 다중 파일 검색 재측정
+### Re-measuring multi-file search
 
-`rg -n`으로 여러 파일에서 찾은 결과만 따로 비교했습니다. **22문제 중 6문제는 오답에서 정답으로, 1문제는 정답에서 오답으로 바뀌었습니다.** 전달량은 합계 265토큰 늘었습니다.
+We compared results from multi-file `rg -n` searches separately. **Out of 22 questions, 6 changed from wrong to correct and 1 changed from correct to wrong.** The total number of tokens delivered increased by 265.
 
-| 검색 질문 | 완전한 정답: 전 → 후 | 근거 줄: 전 → 후 | 전달 토큰: 전 → 후 |
+| Search questions | Fully correct: before → after | Evidence lines: before → after | Delivered tokens: before → after |
 | --- | ---: | ---: | ---: |
-| 기존 검색 S1~S6 | 2/6 → 6/6 | 8/12 → 12/12 | 2,985 → 3,062 |
-| 추가 개발 H1~H8 | 6/8 → 6/8 | 14/17 → 15/17 | 4,134 → 4,386 |
-| 조정에 쓰지 않은 V1~V8 | 6/8 → 7/8 | 13/16 → 14/16 | 4,500 → 4,436 |
-| **합계** | **14/22 → 19/22** | **35/45 → 41/45** | **11,619 → 11,884** |
+| Existing search S1–S6 | 2/6 → 6/6 | 8/12 → 12/12 | 2,985 → 3,062 |
+| Additional development H1–H8 | 6/8 → 6/8 | 14/17 → 15/17 | 4,134 → 4,386 |
+| V1–V8 (not used for tuning) | 6/8 → 7/8 | 13/16 → 14/16 | 4,500 → 4,436 |
+| **Total** | **14/22 → 19/22** | **35/45 → 41/45** | **11,619 → 11,884** |
 
-원문 103,047토큰 대비 절감률은 88.7%에서 88.5%로 바뀌었습니다. 기존 23건과 검색 22건에는 S1~S6이 겹칩니다. 두 표본을 합산하지 마세요.
+The reduction relative to the raw 103,047 tokens changed from 88.7% to 88.5%. S1–S6 overlaps between the earlier 23 questions and the 22 search questions. Do not add the two samples together.
 
-기존에 놓친 입력 창 크기, 모델 설정 키, GPU 분할 수, 요청당 줄 수를 모두 복구했습니다. 반대로 H3에서는 상수 선언이 더 많이 남으면서 `[-2048:]`이 있는 실행 코드가 빠졌습니다. H8의 파일 구간 수와 V7의 분할 기준도 놓쳤습니다. V5는 지정한 줄이 빠졌지만 같은 값이 다른 줄에 남아 정답을 맞혔습니다.
+It recovered the input window size, model config key, GPU split count, and lines per request that were previously missed. Conversely, in H3 more constant declarations remained while the executable code containing `[-2048:]` was dropped. It also missed the number of file sections in H8 and the split criterion in V7. In V5 the required line was dropped, but the answer was still correct because the same value remained on another line.
 
-[수정 전후 질문별 결과와 실행 조건](bench/results/omp-multifile-retention.json)에 실제 답과 누락 위치를 기록했습니다. 검색 대상은 두 버전 모두 `928c98c`로 고정했습니다. 매번 새 세션에서 실행 순서를 바꿔 질문당 각 버전을 두 번씩 측정했습니다. 88회 모두 호출에 성공했고, 같은 버전의 반복 실행에서 전달본 해시와 답이 일치했습니다. 표에는 중복 없이 한 번씩만 셌습니다. 개발에 쓰지 않은 질문은 같은 저장소의 8건뿐입니다.
+We recorded the actual answers and missing locations in [per-question results and run conditions before and after the change](bench/results/omp-multifile-retention.json). Both versions searched the same revision fixed at `928c98c`. For each version we ran every question twice in fresh sessions, varying the execution order each time. All 88 calls succeeded. Repeated runs of the same version produced identical hashes of the delivered text and identical answers. The table counts each run once without duplicates. The only questions not used during development are the 8 from the same repository.
 
-기존 24문제도 수정본으로 다시 실행했습니다. 이전에 도구 경로를 잘못 지정한 S8은 이번에 정답을 맞혔지만, `grep` 자체의 파일당 50건 제한으로 지정한 근거 한 줄이 축약 전부터 없었습니다. 전후 비교에는 기존과 같은 23쌍만 사용했습니다.
+We also reran the original 24 questions with the revised version. S8, which previously failed on an incorrectly specified tool path, answered correctly this time. However, one required evidence line was already absent before compaction because `grep` itself limits each file to 50 matches. We used the same 23 pairs as before for the before-and-after comparison.
 
-### 기존 도구별 측정 (`928c98c`)
+### Earlier per-tool measurements (`928c98c`)
 
-다음 표는 설정값 보정 **전**의 기록입니다. 한 세션에는 도구 원문을, 다른 세션에는 omp가 줄인 결과를 전달했습니다.
+The next table is from **before** config-value calibration. We passed raw tool output in one session and omp's compacted output in another session.
 
-| 도구와 입력 | 비교 쌍 | 원문 → 전달 토큰 | 절감률 | 남은 근거 줄 | 정답 수: 원문 → 축약 |
+| Tool and input | Pairs | Raw → delivered tokens | Reduction | Evidence lines kept | Correct answers: raw → compacted |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `read` 소스 파일 | 8 | 16,870 → 7,952 | 52.9% | 17/18 | 8 → 7 |
-| `bash`로 여러 파일에서 `rg -n` 검색 | 6 | 29,530 → 2,985 | 89.9% | 8/12 | 6 → 2 |
-| omp 내장 `grep` | 1 | 1,162 → 527 | 54.6% | 2/2 | 1 → 1 |
-| `bash`로 오류 로그 읽기 | 8 | 31,026 → 7,298 | 76.5% | 14/14 | 8 → 8 |
-| **합계** | **23** | **78,588 → 18,762** | **76.1%** | **41/46** | **23 → 18** |
+| `read` on a source file | 8 | 16,870 → 7,952 | 52.9% | 17/18 | 8 → 7 |
+| `rg -n` across files via `bash` | 6 | 29,530 → 2,985 | 89.9% | 8/12 | 6 → 2 |
+| omp built-in `grep` | 1 | 1,162 → 527 | 54.6% | 2/2 | 1 → 1 |
+| Reading an error log with `bash` | 8 | 31,026 → 7,298 | 76.5% | 14/14 | 8 → 8 |
+| **Total** | **23** | **78,588 → 18,762** | **76.1%** | **41/46** | **23 → 18** |
 
-### 보정 전에는 어떤 근거가 빠졌나
+### Evidence missed before config-value calibration
 
-`rg` 검색 6건 중 4건에서 서로 다른 파일에 있는 값 두 개 중 하나만 남았습니다. 예를 들어 S3에서 입력 창 크기와 원격 서버 연결 제한 시간을 물었을 때 `preferred.py`의 `0.7`은 남았지만 `ranking.py`의 `WINDOW_TOKENS = 8000`은 빠졌습니다. 답은 `8000|0.7`에서 `?|0.7`로 바뀌었습니다.
+In 4 of the 6 `rg` searches, only one of the two values in different files survived. For example, when S3 asked for the input window size and the remote server connection timeout, `0.7` in `preferred.py` remained, but `WINDOW_TOKENS = 8000` in `ranking.py` was dropped. The answer changed from `8000|0.7` to `?|0.7`.
 
-나머지 누락은 `read` 한 건입니다. 캐시 개수와 용량은 보였지만 압축에 필요한 최소 길이 `4096`은 보이지 않았습니다. 값 단위로 세면 전체 52개 중 47개(90.4%)가 맞았습니다.
+The remaining miss was a single `read` case. The cache count and size appeared, but `4096`, the minimum length needed for compression, did not. Counting individual values, 47 of 52 (90.4%) were correct.
 
-빠진 5줄은 모두 각 세션의 보관 원문에 있었습니다. **정확한 설정값이 필요하면 생략 구간을 다시 읽으세요.** 예를 들어 `[cut: local://0.log]`가 있으면 `local://0.log:4:raw`처럼 해당 출력의 줄 번호를 지정합니다. 소스 위치를 알면 `ranking.py:16:raw`처럼 직접 읽을 수도 있습니다. 이번 비교에서는 재조회하지 않았습니다.
+All 5 omitted lines were still in each session's retained raw output. **If you need an exact configuration value, read the omitted range again.** For example, when `[cut: local://0.log]` appears, specify a line number in that output, as in `local://0.log:4:raw`. If you know the source location, you can also read it directly, as in `ranking.py:16:raw`. We did not re-fetch omitted lines in this comparison.
 
-### 측정 조건과 해석
+### Measurement conditions and interpretation
 
-- [질문별 원문·축약 답변, 근거 위치, 실행 인자와 로그 생성법](bench/results/omp-tool-retention-928c98c.json)을 기록했습니다. 소스 읽기 8건, 검색 8건, [기존 오류 사례](calibrate.py)에 고정 시드 84로 잡음 220줄씩을 섞은 로그 8건입니다.
-- omp 19.8.15에서 `openai-codex/gpt-6.3-astra`가 질문당 도구를 한 번 호출했습니다. 채점은 로컬 `mlx-sunbeam-medium-4bit`가 맡았습니다. 24문제 × 2조건으로 새 세션 48개를 사용했고, 원문과 축약본의 실행 순서를 번갈아 바꿨습니다. 세션별 설정으로 `scoreFree=0`, 원문은 `holdout=1`, 축약은 `holdout=0`으로 고정했습니다.
-- S8은 축약 쪽에서 모델이 `grep` 경로에 설명을 붙여 도구 실행부터 실패했습니다. 두 입력을 비교할 수 없어 표에서는 제외했습니다. 이 실패까지 포함한 최초 시도 정답은 원문 24/24, 축약 18/24입니다. 나머지 23쌍은 양쪽의 축약 전 텍스트가 일치했습니다.
-- 절감률은 `1 − 전달 토큰 합계 / 원문 토큰 합계`입니다. `spotlight:shape`의 `plainTokens`와 `outTokens`를 실제 전달 길이와 대조했습니다. 짧아서 그대로 전달된 2건도 포함합니다. 전체 대화나 과금 토큰의 절감률은 아닙니다.
-- 질문과 정답, 필요한 줄을 먼저 정했습니다. 들여쓰기와 도구의 위치 표시를 제외하고 근거 줄 전체가 있는지 확인했습니다. 답은 양끝 공백을 제외하고 값과 순서가 모두 일치해야 정답입니다. 한 저장소의 소규모 단발 비교로, 파일별 채점만의 효과나 일반적인 작업 성공률을 나타내지는 않습니다.
+- We recorded [per-question raw and compacted answers, evidence locations, run arguments, and how to regenerate the logs](bench/results/omp-tool-retention-928c98c.json). The inputs were 8 source reads, 8 searches, and 8 logs created by mixing 220 noise lines into [existing error cases](calibrate.py) with fixed seed 84.
+- On omp 19.8.15, `openai-codex/gpt-6.3-astra` called a tool once per question. Local `mlx-sunbeam-medium-4bit` did the scoring. We used 48 fresh sessions for 24 questions × 2 conditions, alternating the run order between raw and compacted inputs. Per-session settings fixed `scoreFree=0`, with `holdout=1` for raw input and `holdout=0` for compacted input.
+- In S8 on the compacted side, the model appended explanation text to the `grep` path, so tool execution failed before running. We excluded it from the table because the two inputs could not be compared. Including this failure, first-attempt correct counts were 24/24 for raw input and 18/24 for compacted input. For the remaining 23 pairs, the text before compaction was identical on both sides.
+- The reduction rate is `1 − total delivered tokens / total raw tokens`. We checked `plainTokens` and `outTokens` from `spotlight:shape` against the actual lengths delivered to the model. This includes the 2 cases that were delivered unchanged because they were short. It is not the reduction rate for the full conversation or for billed tokens.
+- We fixed the questions, correct answers, and required lines in advance. To check that an evidence line was present in full, we ignored indentation and the tool's position markers. An answer counted as correct only if both its values and their order matched after trimming leading and trailing whitespace. This was a small one-off comparison in a single repository. It does not isolate the effect of per-file scoring or measure general task success rates.
 
-## 여러 파일을 검색할 때 달라지는 점
+## What changes when searching across multiple files
 
-로컬 Sunbeam에서 omp가 구체적인 질문 없이 중요한 줄을 골라 달라고 할 때는 [서버](server.py)가 `intent`를 우선하고, 없으면 `task`를 씁니다. 다음 조건을 모두 만족할 때만 [파일별 채점](ranking.py)을 적용하며, 뒤에 붙은 도구 명령이나 출력 지시가 섞이지 않도록 첫 줄만 질문으로 사용합니다.
+When omp asks local Sunbeam to pick important lines without a specific question, the [server](server.py) prefers `intent` and falls back to `task` if it is absent. It applies [per-file scoring](ranking.py) only when all of these conditions hold, and it uses only the first line as the question so appended tool commands or output instructions do not mix in.
 
-- 모든 줄이 `경로:행번호:내용` 형식이고 같은 경로가 연속된 구간이 2~8개입니다. 각 구간은 16줄 이상이어야 합니다.
-- 질문은 omp의 기본 `line` 질문 하나이고, `intent`나 `task`에 실제 요청이 있습니다.
+- Every line has the form `path:line:content`, and there are 2–8 contiguous runs of the same path. Each run must have at least 16 lines.
+- The question is omp's single default `line` question, and `intent` or `task` holds the actual request.
 
-각 구간을 따로 읽고 원래 줄 순서대로 점수를 돌려줍니다. 짧은 행이 몰린 구간만 남는 현상을 줄이기 위해 점수에 `√(min(행 길이, 256) / 256)`을 곱합니다. 길이는 경로와 행 번호를 포함한 문자 수입니다.
+It scores each run separately and returns scores in the original line order. To reduce the chance of keeping only runs crowded with short lines, it multiplies each score by `√(min(line length, 256) / 256)`. Length is the character count including the path and line number.
 
-`WINDOW_TOKENS: Final = 8000`처럼 대문자 상수에 숫자, 문자열, 불리언으로 시작하는 값을 대입하는 줄에는 길이 감점을 적용하지 않습니다. 수량을 묻는 질문에는 숫자와 경계 조건을 추가로 반영합니다. 이후 파일 안에서의 순위, 주변 줄과의 점수 차이, 질문 단어와 코드 형태 등을 반영해 점수를 다시 조정합니다. 특정 줄을 무조건 남기지는 않습니다. 구체적인 질문이 있거나 형식이 섞이면 이 다중 파일 보정을 적용하지 않습니다.
+Lines like `WINDOW_TOKENS: Final = 8000`, which assign a value starting with a number, string, or boolean to an uppercase constant, get no length penalty. For questions that ask about quantities, it also takes numbers and boundary conditions into account. It then readjusts scores using rank within the file, score differences from surrounding lines, question words, code shape, and other signals. It does not unconditionally keep any specific line. It does not apply this multi-file adjustment when a specific question is present or the format is mixed.
 
-4비트 [문서 캐시](sunbeam_kv.py)는 워커마다 최근에 쓴 문서 최대 8개를 보관합니다. 저장한 배열의 합계가 64MiB를 넘으면 가장 오래 쓰지 않은 문서부터 뺍니다. 이 한도는 워커 전체 메모리가 아닙니다. 한 토큰 창에 들어가는 문서만 캐시하고, 질문별 점수는 매번 다시 계산합니다. [워커](sunbeam_worker.py)가 약 60초간 요청을 받지 않아 종료되면 캐시도 사라집니다.
+The 4-bit [document cache](sunbeam_kv.py) keeps up to 8 recently used documents per worker. When the sum of stored arrays exceeds 64MiB, it drops the least recently used documents first. This limit is not a cap on total worker memory. Only documents that fit in one token window are cached, and scores for each question are recomputed every time. The cache disappears if the [worker](sunbeam_worker.py) exits after receiving no requests for about 60 seconds.
 
-M5 Pro에서 파일 3개를 검색한 결과 218줄과 별도의 새 입력을 단일 캐시와 다중 캐시로 번갈아 채점했습니다. 아래는 워밍업 후 로컬 HTTP 왕복 시간의 중앙값입니다. 파일별 채점은 양쪽에서 동일하게 켰습니다.
+On an M5 Pro, we alternately scored 218 lines from a 3-file search plus a separate new input using a single cache and a multi-document cache. The table below shows median local HTTP round-trip times after warmup. Per-file scoring was enabled for both.
 
-| 입력 | 비교 쌍 | 단일 캐시 | 다중 캐시 |
+| Input | Pairs | Single cache | Multi-document cache |
 | --- | ---: | ---: | ---: |
-| 같은 결과와 질문 반복 | 10 | 510.4ms | 65.1ms |
-| 같은 결과에 다른 질문 | 6 | 483.0ms | 33.0ms |
-| 세 파일 중 한 파일만 변경 | 6 | 521.6ms | 231.7ms |
-| 매번 새로운 검색 결과 208줄 | 6 | 328.6ms | 341.1ms |
+| Repeat the same results and question | 10 | 510.4ms | 65.1ms |
+| Different question on the same results | 6 | 483.0ms | 33.0ms |
+| Change only one of the three files | 6 | 521.6ms | 231.7ms |
+| A fresh 208-line search result every time | 6 | 328.6ms | 341.1ms |
 
-이 비교에서 두 방식의 줄별 점수는 같았습니다. 문서가 전부 새로우면 재사용할 계산이 없어 이 표본에서는 오히려 느렸습니다.
+Line-level scores were identical between the two modes in this comparison. When all documents are new, there is no computation to reuse, so in this sample the multi-document cache was slower.
 
-## 이전 단일 문서 벤치마크
+## Earlier single-document benchmarks
 
-아래는 파일별 채점과 다중 문서 캐시 도입 전인 `52da06c`의 기록입니다. 현재 omp가 실제로 전달하는 토큰 수나 정답 보존율을 측정한 값은 아닙니다.
+The following numbers come from commit `52da06c`, before per-file scoring and the multi-document cache were introduced. They do not measure how many tokens omp currently delivers or how well it preserves correct answers.
 
-측정 장치는 Apple M5 Pro, 런타임은 MLX 0.33.0입니다. [측정 요약과 소스 해시](bench/results/sunbeam-original-g32-queue-headroom-audit.json)에 사용한 모델은 Medium 4비트입니다. 별도 학생 모델로 요청을 보내거나 입력 일부를 생략하지 않았습니다.
+Measurements ran on an Apple M5 Pro with MLX 0.33.0. The model used in [the measurement summary and source hashes](bench/results/sunbeam-original-g32-queue-headroom-audit.json) was Medium 4-bit. We did not route requests to a separate student model or omit parts of the input.
 
-| 측정 | 결과 | 근거 |
+| Measurement | Result | Evidence |
 | --- | ---: | --- |
-| 워밍업 후 새 문서 161건, 중앙값 / p95 | 232.68 / 463.00ms | [워커 응답별 기록](bench/results/sunbeam-original-g32-worker-queue-headroom.json) |
-| 같은 문서에 다른 질문 25건, 중앙값 | 13.15ms | [동일 프로세스 측정](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
-| 같은 질문을 다시 보낸 25건, 중앙값 | 12.05ms | [동일 프로세스 측정](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
-| 정순·역순 384회 중 응답 직후 물리 메모리 최대 | 156.91MB | [반복 측정](bench/results/sunbeam-original-g32-queue-headroom-repeat.json) |
-| 여러 검증 실행에서 관측한 응답 직후 최대 | 156.99MB | [종합 결과](bench/results/sunbeam-original-g32-queue-headroom-audit.json) |
-| 계산 중 MLX 활성 메모리 피크 | 326.09MB | [요청별 피크](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
+| 161 new documents after warmup, median / p95 | 232.68 / 463.00ms | [Per-response worker log](bench/results/sunbeam-original-g32-worker-queue-headroom.json) |
+| 25 different questions on the same document, median | 13.15ms | [Same-process run](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
+| 25 resends of the same question, median | 12.05ms | [Same-process run](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
+| Peak physical memory right after responses over 384 forward and reverse passes | 156.91MB | [Repeat runs](bench/results/sunbeam-original-g32-queue-headroom-repeat.json) |
+| Peak right after responses observed across several validation runs | 156.99MB | [Consolidated results](bench/results/sunbeam-original-g32-queue-headroom-audit.json) |
+| Peak MLX active memory during computation | 326.09MB | [Per-request peaks](bench/results/sunbeam-original-g32-queue-headroom-coeval.json) |
 
-시간은 부모 프로세스가 워커에 요청한 뒤 결과를 받을 때까지입니다. 워커 통신을 포함하며 HTTP 왕복 시간은 제외합니다. 후속 질문 측정은 별도 실행이므로 새 문서 성능과 섞지 않았습니다.
+Times measure from when the parent process sends a request to the worker until it receives the result. They include worker communication and exclude HTTP round-trip time. Follow-up question measurements came from a separate run, so we do not mix them with new-document performance.
 
-물리 메모리는 응답을 받은 직후 macOS가 보고한 **추론 워커 한 프로세스**의 `ri_phys_footprint`입니다. HTTP 리스너, 파일 캐시, 전체 시스템 사용량과 다릅니다. MLX 피크는 계산 중 활성 배열 기준입니다. 두 값은 합산하지 않습니다. 표의 MB는 10⁶바이트입니다. 150MiB는 워커가 Metal 큐를 회수하기 시작하는 기준이며 메모리 상한을 보장하지 않습니다.
+Physical memory is `ri_phys_footprint` reported by macOS for **a single inference worker process** immediately after receiving a response. It differs from the HTTP listener, the file cache, and total system usage. The MLX peak counts active arrays during computation. Do not add the two numbers together. MB in the table means 10⁶ bytes. 150MiB is the threshold at which the worker starts reclaiming its Metal queue. It does not guarantee a memory cap.
 
-### 모델과 양자화 비교
+### Model and quantization comparison
 
-`Recall@25%`는 점수가 높은 상위 25%의 줄을 남겼을 때 정답 줄 중 얼마나 남는지 나타냅니다. 문서별 비율을 평균했습니다. 예를 들어 정답 줄 4개 중 3개가 남으면 그 문서의 값은 75%입니다. 토큰 절감률이나 에이전트의 작업 성공률과는 다릅니다.
+`Recall@25%` is the fraction of required lines that remain when keeping the top 25% of lines by score. We averaged the per-document ratios. For example, if 3 of 4 required lines remain in a document, that document's value is 75%. This differs from both token reduction rate and agent task success rate.
 
-| 실험 | Recall@25% | 중앙값 |
+| Experiment | Recall@25% | Median |
 | --- | ---: | ---: |
 | [MiniCPM5 1B BF16](bench/results/model-mlx-minicpm5-1b-bf16.json) | 68.32% | 198.35ms |
-| [Qwen3 1.7B 8비트](bench/results/model-mlx-qwen3-1.7b-8bit.json) | 88.86% | 471.92ms |
-| [Qwen3 1.7B 4비트](bench/results/model-mlx-qwen3-1.7b-4bit.json) | 85.29% | 447.19ms |
-| [Sunbeam Low 4비트, 그룹 64](bench/results/model-mlx-sunbeam-low-4bit.json) | 90.28% | 176.90ms |
-| [Sunbeam Medium 4비트, 그룹 64](bench/results/model-mlx-sunbeam-medium-4bit.json) | 91.61% | 242.91ms |
-| [Sunbeam High 4비트, 그룹 64](bench/results/model-mlx-sunbeam-high-4bit.json) | 91.38% | 359.33ms |
-| [Sunbeam Medium 4비트, 그룹 32, 단일 문서 워커](bench/results/sunbeam-original-g32-queue-headroom-quality.json) | 92.20% | 237.61ms |
+| [Qwen3 1.7B 8-bit](bench/results/model-mlx-qwen3-1.7b-8bit.json) | 88.86% | 471.92ms |
+| [Qwen3 1.7B 4-bit](bench/results/model-mlx-qwen3-1.7b-4bit.json) | 85.29% | 447.19ms |
+| [Sunbeam Low 4-bit, group 64](bench/results/model-mlx-sunbeam-low-4bit.json) | 90.28% | 176.90ms |
+| [Sunbeam Medium 4-bit, group 64](bench/results/model-mlx-sunbeam-medium-4bit.json) | 91.61% | 242.91ms |
+| [Sunbeam High 4-bit, group 64](bench/results/model-mlx-sunbeam-high-4bit.json) | 91.38% | 359.33ms |
+| [Sunbeam Medium 4-bit, group 32, single-document worker](bench/results/sunbeam-original-g32-queue-headroom-quality.json) | 92.20% | 237.61ms |
 
-위 표는 같은 161개 평가 입력을 사용한 과거 실험 기록입니다. 현재 모델 ID는 [Mac](#mac에서-omp에-연결하기)과 [Windows](#windows에서-omp에-연결하기) 설치 안내에서 확인하세요. 모델별 질문 형식과 실행 경로가 달라 시간 차이를 양자화만의 효과로 해석할 수 없습니다. 마지막 행은 품질 검증 실행의 시간이며 위의 워커 속도 전용 실행과 구분했습니다.
+The table above is a historical record of an experiment that used the same 161 evaluation inputs. Check the current model IDs in the [Mac](#mac에서-omp에-연결하기) and [Windows](#windows에서-omp에-연결하기) installation guides. Each model uses a different question format and execution path, so you cannot attribute timing differences to quantization alone. The last row shows timings from a quality-validation run and is separate from the worker-speed-only runs above.
 
-[최종 품질 검증](bench/results/sunbeam-original-g32-queue-headroom-quality.json)에서 표준 161건은 92.20%, JS·TS·검색·JSON·오류 로그 160건은 80.44%였습니다. 최적화 전의 **같은 그룹 32 모델**과 비교하면 321건 모두 1위와 Recall이 같았습니다. 최대 점수 차이는 `2.98e-7`이었습니다. BF16 원본과 모든 점수가 같다는 뜻은 아닙니다.
+In [final quality validation](bench/results/sunbeam-original-g32-queue-headroom-quality.json), the standard 161 cases scored 92.20% and the 160 JS, TS, search, JSON, and error log cases scored 80.44%. Compared with the **same group 32 model** before optimization, all 321 cases had the same top-1 line and the same Recall. The maximum score difference was `2.98e-7`. This does not mean every score matches the BF16 original.
 
-### 메모리를 더 쓰면 얼마나 빨라지나
+### Speed gains from using more memory
 
-별도 실험에서 문서 30개를 골라 같은 순서와 질문으로 비교했습니다. 추가 메모리는 앞쪽 4개 층의 가중치 매핑을 유지하고 GPU 임시 버퍼를 요청 사이에 96MiB 더 보관하는 데 썼습니다. 아래 수치는 해당 비교의 중앙값이며 제품 설정으로 제공하지 않습니다.
+In a separate experiment, we selected 30 documents and compared them in the same order with the same questions. Extra memory was used to keep weight mappings for the first 4 layers resident and to retain an additional 96MiB of GPU scratch buffers between requests. The figures below are medians from that comparison and are not provided as a product setting.
 
-| 입력 | 기본 | 추가 메모리 사용 |
+| Input | Default | Uses extra memory |
 | --- | ---: | ---: |
-| 일반 문서 첫 질문 | 246.50ms | 239.67ms |
-| 일반 문서 후속 질문 | 11.51ms | 9.16ms |
-| JS 계열 출력 첫 질문 | 245.97ms | 254.51ms |
-| JS 계열 출력 후속 질문 | 19.23ms | 17.24ms |
+| First question on a general document | 246.50ms | 239.67ms |
+| Follow-up question on a general document | 11.51ms | 9.16ms |
+| First question on JS-family output | 245.97ms | 254.51ms |
+| Follow-up question on JS-family output | 19.23ms | 17.24ms |
 
-응답 직후 관측한 최대 물리 메모리는 일반 문서에서 156MB에서 254MB로, JS 계열에서 155MB에서 258MB로 늘었습니다. 새 문서의 속도 차이는 반복 측정의 변동 범위 안이었습니다. 매번 다른 출력을 채점하는 용도에서는 기본 설정을 유지했습니다. 이 비교는 임시 워커에서 실행했으며 개별 요청 기록은 배포본에 포함하지 않았습니다.
+Peak physical memory observed right after responses rose from 156MB to 254MB for general documents and from 155MB to 258MB for JS-family output. Speed differences on new documents stayed within the variation range of repeat runs. We kept the default setting for scoring different output on every request. We ran this comparison on a temporary worker and did not include per-request logs in the distribution.
 
-## 어떤 최적화를 남겼나
+## Optimizations kept
 
-- [양자화와 가중치 로딩](sunbeam_pack.py): 선형층 가중치 32개마다 배율과 오프셋을 네 번 반복해 맞춥니다. 임베딩은 해당 문서가 쓰는 행만 읽습니다. 원본 체크포인트를 덮어쓰지 않습니다.
-- [MLX 실행](sunbeam_mlx.py)과 [Metal 커널](sunbeam_gates.py): 지원하는 M5 Pro 경로에서 두 FFN 투영이 입력을 공유합니다. BF16 반올림을 유지하고 마지막 줄별 점수는 FP32로 계산합니다.
-- [문서 캐시](sunbeam_kv.py)와 [워커](sunbeam_worker.py): 같은 문서의 질문이 바뀌면 문서 계산을 재사용합니다. 긴 문서의 전역 키와 값을 무손실로 압축합니다. 워커가 메모리 회수 기준을 넘으면 문서는 남기고 명령 큐를 교체합니다.
-- [별도 MPSGraph 비교](bench/results/sunbeam-original-g32-queue-headroom-mpsgraph-dual.json): 두 투영의 가중치를 미리 합쳐도 중앙값은 8.04ms였습니다. 활성화까지 포함한 기존 융합 커널은 6.49ms여서 유지했습니다.
+- [Quantization and weight loading](sunbeam_pack.py): For each group of 32 weights in a linear layer, it fits the scale and offset with four refinement passes. It reads only the embedding rows used by the given document. It never overwrites the original checkpoint.
+- [MLX execution](sunbeam_mlx.py) and [Metal kernels](sunbeam_gates.py): On the supported M5 Pro path, the two FFN projections share their input. They keep BF16 rounding and compute final per-line scores in FP32.
+- [Document cache](sunbeam_kv.py) and [worker](sunbeam_worker.py): When the question changes on the same document, it reuses the document computations. It compresses global keys and values losslessly for long documents. When the worker exceeds the memory reclamation threshold, it replaces the command queue while keeping the documents cached.
+- [Separate MPSGraph comparison](bench/results/sunbeam-original-g32-queue-headroom-mpsgraph-dual.json): Even after pre-combining the weights of both projections, the median was 8.04ms. The existing fused kernel, which also includes activation, took 6.49ms, so we kept it.
 
-새 문서의 병목은 전체 토큰에 대한 행렬곱입니다. [입력별 연산량](bench/results/sunbeam-original-g32-coeval-matrix-work.json)을 기준으로 24.29ms 안에 끝내려면 중앙값 기준 약 145TFLOPS가 필요합니다. [실제 장치에서 측정한 BF16 처리량](bench/results/sunbeam-original-g32-tileaff-device-audit.json)은 약 31TFLOPS였습니다. 이는 실측 비교이며 하드웨어의 이론적 한계는 아닙니다.
+The bottleneck for new documents is matrix multiplication over all tokens. Based on [the per-input operation counts](bench/results/sunbeam-original-g32-coeval-matrix-work.json), finishing within 24.29ms would require about 145TFLOPS at the median. [Measured BF16 throughput on the device](bench/results/sunbeam-original-g32-tileaff-device-audit.json) was about 31TFLOPS. These are measured comparisons, not the theoretical hardware limit.
 
-## 결과 확인과 재실행
+## Verifying results and rerunning
 
-기존 Windows용 RaceIQ 비교 도구와 구형 모델 차트 생성기는 [이전 버전의 bench 디렉터리](https://github.com/dbc-hbin/omp-spotlight/tree/928c98cc112c60dfa444ebfb1fc0cc715ca054f1/bench)에 있습니다. 실험 입력과 결과, 그래프는 현재 `bench/`에도 남아 있습니다.
+The earlier RaceIQ comparison tool for Windows and the legacy model chart generator are in the [bench directory from an earlier revision](https://github.com/dbc-hbin/omp-spotlight/tree/928c98cc112c60dfa444ebfb1fc0cc715ca054f1/bench). Experimental inputs, results, and graphs also remain in the current `bench/` directory.
 
-이전 단일 문서 실험의 시간과 메모리, 워커와 추론 모듈의 SHA-256을 확인하려면 측정 당시 커밋이 있는 Git 저장소에서 아래 명령을 실행합니다. 현재 파일을 바꾸거나 가중치를 다운로드하지 않습니다.
+To verify the timings and memory of the earlier single-document experiment plus the SHA-256 hashes of the worker and inference modules, run the following command in a Git repository that contains the commit from when the measurements were taken. It neither changes current files nor downloads weights.
 
 ```sh
 python3 - <<'PY'
@@ -370,7 +455,7 @@ for name, run in a['quality'].items():
 PY
 ```
 
-표준 평가를 직접 실행하려면 `uv run --frozen calibrate.py mlx-sunbeam-medium-4bit`를 사용합니다. 이 명령은 `bench/results/model-mlx-sunbeam-medium-4bit-optimized.json`을 덮어씁니다. 별도 워커의 응답 메모리나 JS 평가 자료를 다시 생성하는 명령은 아닙니다. 원래의 JS 입력 모음은 이 저장소에 포함하지 않았습니다.
+To run the standard evaluation yourself, run `uv run --frozen calibrate.py mlx-sunbeam-medium-4bit`. This command overwrites `bench/results/model-mlx-sunbeam-medium-4bit-optimized.json`. It does not regenerate response memory for a separate worker or the JS evaluation data. The original JS input sets are not included in this repository.
 
 ## 출처와 라이선스
 

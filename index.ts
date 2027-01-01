@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { orderedSettings } from "@oh-my-pi/pi-coding-agent/config/all-settings";
 import { lookup, register } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { isSettingsInitialized } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { registerMacOutput } from "./recall/output";
 
 const LOCAL_ORIGIN = "http://127.0.0.1:8791";
 const ENDPOINT = `${LOCAL_ORIGIN}/v1/spotlight`;
@@ -229,6 +230,7 @@ export default function localSpotlightRanking(pi: ExtensionAPI): void {
 	if (!isSettingsInitialized()) return;
 	const settings = pi.pi.settings;
 	const isOn = () => cfgEnabled.get(settings) === true;
+	registerMacOutput(pi, isOn, () => choice(settings).model === DEFAULT_MODEL);
 	let unlisten: (() => void)[] = [];
 	const stopListening = () => {
 		for (const stopOne of unlisten) stopOne();

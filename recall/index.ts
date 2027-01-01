@@ -1,7 +1,8 @@
 import { Tokenizer } from "@oh-my-pi/pi-agent-core";
 import type { ContextEvent, ExtensionAPI, SessionEntry } from "@oh-my-pi/pi-coding-agent";
-import type { WindowsWorker } from "./native";
+import { nativeScores, type WindowsWorker } from "./native";
 import { select, type Source } from "./select";
+import { registerOutput } from "./output";
 
 type Message = ContextEvent["messages"][number];
 type Result = Extract<Message, { role: "toolResult" }>;
@@ -71,6 +72,7 @@ function sources(branch: readonly SessionEntry[], visible: Map<string, Note>, to
 	let remaining = 3000;
 	let debt = 0;
 	let saved = 0;
+	let bonus = 0;
 	for (let i = branch.length - 1; i >= 0 && remaining && documents.length < 48; i--) {
 		const entry = branch[i];
 		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
@@ -105,10 +107,22 @@ function sources(branch: readonly SessionEntry[], visible: Map<string, Note>, to
 		const gain = before - tokenizer.countMessage(next);
 		if (gain <= 0) continue;
 		saved += gain;
-		bases.set(call, next);
-		changes.set(call, next.content);
+		// Keep the URL and region number intact; only drop their framing punctuation.
+		const shorter = note.replace(/(^|\n)… (local:\/\/\d+\.log)(?: \((region \d+)\))?$/,
+			(_, start, url, region) => start + url + (region ? ` ${region}` : ""));
+		let base = next;
+		if (shorter !== note) {
+			const compact: Result = { ...current, content: [{ ...current.content[0], text: shorter }] };
+			const credit = before - gain - tokenizer.countMessage(compact);
+			if (credit > 0) {
+				bonus += credit;
+				base = compact;
+			}
+		}
+		bases.set(call, base);
+		changes.set(call, base.content);
 	}
-	return { docs: documents.reverse(), bases, changes, debt, tokens: saved - debt };
+	return { docs: documents.reverse(), bases, changes, debt, tokens: saved - debt, bonus };
 }
 
 // The planner's soft target isn't exposed. Reuse only tokens released by shortening its own notes.
@@ -134,7 +148,7 @@ function compactNote(doc: Source, toolName: string) {
 	return parts.join("\n");
 }
 
-async function project(query: string, { docs, bases, changes, debt, tokens }: ReturnType<typeof sources>,
+async function project(query: string, { docs, bases, changes, debt, tokens, bonus }: ReturnType<typeof sources>,
 	budget: number, tokenizer: Tokenizer, worker?: WindowsWorker) {
 	if (tokens <= 0) return debt ? changes : undefined;
 	function append(call: string, extra: string): Result {
@@ -143,7 +157,7 @@ async function project(query: string, { docs, bases, changes, debt, tokens }: Re
 		return extra ? { ...base, content: [...base.content, { type: "text", text: extra }] } : base;
 	}
 	const lines = await select(query, docs, {
-		budget, tokens, worker,
+		budget, tokens, bonus, worker,
 		cost: (call, extra) => tokenizer.countMessage(append(call, extra)),
 	});
 	if (!lines.size && !debt) return;
@@ -156,6 +170,7 @@ export default function recall(pi: ExtensionAPI) {
 }
 
 export function registerRecall(pi: ExtensionAPI, worker?: WindowsWorker) {
+	if (worker) registerOutput(pi, { active: worker.active, score: input => nativeScores(input, worker) });
 	// Only one projection per extension instance. Never share conversation material between sessions.
 	let memo: { readonly key: string; readonly result: ReturnType<typeof project> } | undefined;
 	const forget = () => { memo = undefined; };

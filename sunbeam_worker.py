@@ -111,17 +111,35 @@ def _ranking_score(scorer, choice: str) -> Callable:
         profiles[name] = branch.score
 
     def score(items, probes, context, deadline):
-        return profiles[readout_profile(items, probes, context)](items, probes, context or "", deadline)
+        rank = profiles[readout_profile(items, probes, context)]
+        scores, tokens = rank(items, probes, context or "", deadline)
+        if (probes == ["The source file that implements this is `"] and context
+                and context.endswith("\nCommand: git ls-files")):
+            from sunbeam_files import rerank_files
+
+            task = context.removesuffix("\nCommand: git ls-files").removeprefix("Task: ")
+            query = task.removeprefix("Find the source files in this repository that implement the following.\n\n")
+            scores[0] = rerank_files(items, query, scores[0])
+        return scores, tokens
 
     return score
 
 
 def _serve(pipe: Connection, folder: Path, choice: str) -> None:
     """Only the private end of the parent pipe can supply work. EOF also covers parent exit."""
-    from sunbeam_mlx import SunbeamScorer, configure_runtime
+    from concurrent.futures import ThreadPoolExecutor
 
-    configure_runtime(four_bit=True)
-    score = _ranking_score(SunbeamScorer(folder, choice), choice)
+    from sunbeam_tokenizer import CompactTokenizer
+
+    # Hash the tokenizer and its index while the main thread imports MLX.
+    # Join before serving; no background thread owns Metal or survives startup.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(CompactTokenizer, folder) if choice.endswith("-4bit") else None
+        from sunbeam_mlx import SunbeamScorer, configure_runtime
+
+        configure_runtime(four_bit=True)
+        scorer = SunbeamScorer(folder, choice, load_bpe=pending.result if pending is not None else None)
+    score = _ranking_score(scorer, choice)
     reclaim = _queue_reclaimer()
     with pipe:
         while True:

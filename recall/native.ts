@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { join, resolve } from "node:path";
 
@@ -25,28 +24,68 @@ function decode(text: string, input: RankRequest): readonly number[] {
 	throw new TypeError("Invalid local Sunbeam response");
 }
 
-// A one-shot worker avoids a second resident model. Never pass conversation text in argv or diagnostics.
-function run(input: RankRequest): Promise<string> {
-	return new Promise((resolveResult, reject) => {
-		const worker = execFile(join(root, ".venv/bin/python"), ["-I", "-B", join(import.meta.dir, "rank.py")], {
-			cwd: root, timeout: 3500, maxBuffer: 16_384, encoding: "utf8",
-			env: { HOME: process.env.HOME, PATH: process.env.PATH, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" },
-		}, (error, stdout) => error ? reject(error) : resolveResult(stdout));
-		worker.stdin?.on("error", reject);
-		worker.stdin?.end(JSON.stringify(input));
+// OMP reloads the module for each extension instance. Own the single-flight
+// gate and pipe together so a reload cannot start another resident model.
+const slot = Symbol.for("omp-spotlight-mlx.recall-pipe.v1");
+type Pool = { busy: boolean; local?: ReturnType<typeof launch> };
+const host = globalThis as typeof globalThis & { [slot]?: Map<string, Pool> };
+const pools = host[slot] ??= new Map<string, Pool>();
+const pool: Pool = pools.get(root) ?? { busy: false };
+pools.set(root, pool);
+
+function launch() {
+	const child = Bun.spawn([join(root, ".venv/bin/python"), "-I", "-B", join(import.meta.dir, "rank.py"), "--stream"], {
+		cwd: root, stdin: "pipe", stdout: "pipe", stderr: "inherit",
+		env: { HOME: process.env.HOME, PATH: process.env.PATH, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" },
 	});
+	let idle: ReturnType<typeof setTimeout> | undefined;
+	const dispose = () => {
+		if (pool.local === service) delete pool.local;
+		clearTimeout(idle);
+	};
+	const stop = () => {
+		dispose();
+		child.kill();
+	};
+	const service = async (input: RankRequest) => {
+		clearTimeout(idle);
+		const reader = child.stdout.getReader();
+		const deadline = setTimeout(stop, 3500);
+		try {
+			child.stdin.write(`${JSON.stringify(input)}\n`);
+			await child.stdin.flush();
+			let reply = "";
+			while (!reply.endsWith("\n")) {
+				const { done, value } = await reader.read();
+				if (done) throw new Error("Sunbeam worker exited");
+				reply += Buffer.from(value).toString("ascii");
+				if (reply.length > 16_384) throw new RangeError("Oversized Sunbeam response");
+			}
+			const scores = decode(reply, input);
+			idle = setTimeout(stop, 10_000);
+			idle.unref();
+			return scores;
+		} catch (error) {
+			stop();
+			throw error;
+		} finally {
+			clearTimeout(deadline);
+			// A locked pipe keeps short-lived OMP invocations alive until idle expiry.
+			reader.releaseLock();
+		}
+	};
+	child.unref();
+	void child.exited.then(dispose);
+	return service;
 }
 
-// Different extension instances can share the device but never a session's ranking results.
-let busy = false;
 export async function nativeScores(input: RankRequest, worker?: WindowsWorker): Promise<readonly number[] | undefined> {
-	if (busy) return;
+	if (pool.busy) return;
 	if (worker ? !worker.active() :
 		process.env.OMP_RECALL_MLX === "0" || process.platform !== "darwin" || process.arch !== "arm64") return;
-	busy = true;
+	pool.busy = true;
 	try {
-		const text = worker ? await worker.score(JSON.stringify(input)) : await run(input);
-		const scores = decode(text, input);
+		const scores = worker ? decode(await worker.score(JSON.stringify(input)), input) : await (pool.local ??= launch())(input);
 		inference.publish({ domain: input.domain, count: scores.length });
 		return scores;
 	} catch (error) {
@@ -54,6 +93,6 @@ export async function nativeScores(input: RankRequest, worker?: WindowsWorker): 
 		console.warn(`[sunbeam-recall] ${worker ? "Windows" : "MLX"} rerank unavailable (${error.name}); using the trained span head`);
 		return undefined;
 	} finally {
-		busy = false;
+		pool.busy = false;
 	}
 }

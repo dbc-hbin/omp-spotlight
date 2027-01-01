@@ -1,0 +1,47 @@
+"""Source-line feature heads over the shared 78-column prefix design."""
+
+import numpy as np
+import mlx.core as mx
+
+from .domain import _design, _logits, _score
+
+
+class SourceModel:
+    """Scores each step's lines with the 6-column tail head plus guard and domain logits."""
+
+    def __init__(self, weights: dict) -> None:
+        self.line = {k: mx.array(v, dtype=mx.float32) for k, v in weights["line"].items()}
+        self.tail = {k: mx.array(v, dtype=mx.float32) for k, v in weights["tail"].items()}
+        self.guard = {k: mx.array(v, dtype=mx.float32) for k, v in weights["guard"].items()}
+        self.domain = {k: mx.array(v, dtype=mx.float32) for k, v in weights["domain"].items()}
+        mx.eval(self.line, self.tail, self.guard, self.domain)
+
+    def predict(self, task: str, steps: list[dict]) -> list[np.ndarray]:
+        """Return one (n_lines, 8) float32 numpy matrix per step."""
+        if not steps:
+            return []
+        blocks = _design(task, steps)
+        x = np.vstack(blocks)
+        f = self.line
+        p = self.tail
+        d = self.domain
+        assert x.shape[1] == len(d["mean"]) == 78 and len(f["mean"]) == 54
+        assert len(self.guard["mean"]) == 62
+        z = mx.clip((mx.array(x[:, :54]) - f["mean"]) / f["scale"], -6, 6)
+        base = z @ f["u"] + f["b"]
+        tail = z @ p["u"] + mx.tanh(z @ p["w"] + p["b"]) @ p["v"] + p["bias"]
+        guard = _logits(mx, mx.array(x[:, :62]), self.guard)
+        logits = _score(mx, mx.clip((mx.array(x) - d["mean"]) / d["scale"], -5, 5), d)
+        domain = 0.65 * logits[:, 0] + 0.35 * logits[:, 1]
+        mx.eval(base, tail, guard, domain)
+        a = np.column_stack(
+            [
+                np.asarray(base),
+                x[:, [47, 48, 51]],
+                np.asarray(tail),
+                np.asarray(guard),
+                np.asarray(domain),
+            ]
+        )
+        assert np.isfinite(a).all()
+        return np.split(a, np.cumsum([len(b) for b in blocks])[:-1])

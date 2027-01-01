@@ -7,7 +7,7 @@ Uses native Gemma 4 text layers with Sunbeam prefix attention and early exits.
 
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Final
@@ -131,7 +131,7 @@ def _backbone(folder: Path, config: TinyConfig, depth: int, group_size: int | No
 class SunbeamScorer:
     adapters: dict[str, mx.array] | None = None
 
-    def __init__(self, folder: Path, choice: str) -> None:
+    def __init__(self, folder: Path, choice: str, *, load_bpe: Callable[[], CompactTokenizer] | None = None) -> None:
         """Load the pinned Gemma 4 backbone and its effort-specific FP32 head."""
         cfg = json.loads((folder / "sunbeam_config.json").read_text())
         levels = dict(zip(EFFORTS, cfg["exit_depths"], strict=True))
@@ -139,7 +139,7 @@ class SunbeamScorer:
         self.group_size = 32 if choice.endswith("-4bit") else None
         self._documents = DocumentCache()
         if self.group_size is not None:
-            self.tokenizer = CompactTokenizer(folder)
+            self.tokenizer = CompactTokenizer(folder) if load_bpe is None else load_bpe()
         else:
             from tokenizers import Tokenizer
 

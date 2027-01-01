@@ -1,0 +1,225 @@
+{
+  "sdk": "OMP 19.9.1",
+  "metric": "Exact source step and line retained in the delivered context before a later successful edit. One complete session requires every labeled position. Counts use the OMP tokenizer, not billing tokens.",
+  "baseline": "Medium G32 with the native Spotlight plan and the same Recall extension",
+  "checkpoint": {
+    "adaptive/weights.json": "962605954d68fb43f7ae8758efecd6d88cd3479938a49a0dd7ad5fd691ff5b9e",
+    "recall/edit-weights.json": "9f307acd84cb4fada6c0e42f539136b48b2f5ecf2ad8a5310f6ec2bdc235c6c9"
+  },
+  "source": "https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories/tree/35455389ab51bf5e2306bfd436ef72d0f98bf882",
+  "selection_sha256": "2e5ffd16569334dadadd86051bd5ad5c0d39ce8342bb0385c2e9633b56b8636a",
+  "validation_manifest_sha256": "49de5e926b5be94812fe445fa14624ec26c7ed3130997200b07ebc04e1fd1ba7",
+  "held_out_72": {
+    "Peer": {
+      "sessions": 72,
+      "positions": 577,
+      "retained": 577,
+      "complete": 72,
+      "tokens": 954346,
+      "within_budget": 72
+    },
+    "FilePool": {
+      "sessions": 72,
+      "positions": 577,
+      "retained": 577,
+      "complete": 72,
+      "tokens": 816876,
+      "within_budget": 72
+    },
+    "Coherent": {
+      "sessions": 72,
+      "positions": 577,
+      "retained": 577,
+      "complete": 72,
+      "tokens": 847147,
+      "within_budget": 72
+    },
+    "Adaptive": {
+      "sessions": 72,
+      "positions": 577,
+      "retained": 577,
+      "complete": 72,
+      "tokens": 876438,
+      "within_budget": 72
+    },
+    "G32": {
+      "sessions": 72,
+      "positions": 577,
+      "retained": 480,
+      "complete": 62,
+      "tokens": 942307,
+      "within_budget": 72
+    },
+    "larger_than_G32": 19
+  },
+  "regression_88": {
+    "Peer": {
+      "sessions": 88,
+      "positions": 771,
+      "retained": 732,
+      "complete": 81,
+      "tokens": 877653,
+      "within_budget": 88
+    },
+    "FilePool": {
+      "sessions": 88,
+      "positions": 771,
+      "retained": 770,
+      "complete": 87,
+      "tokens": 778625,
+      "within_budget": 88
+    },
+    "Adaptive": {
+      "sessions": 88,
+      "positions": 771,
+      "retained": 771,
+      "complete": 88,
+      "tokens": 823717,
+      "within_budget": 88
+    },
+    "G32": {
+      "sessions": 88,
+      "positions": 771,
+      "retained": 693,
+      "complete": 70,
+      "tokens": 867609,
+      "within_budget": 88
+    }
+  },
+  "regression_120_B": {
+    "Adaptive": {
+      "sessions": 120,
+      "positions": 974,
+      "retained": 974,
+      "complete": 120,
+      "tokens": 1009815,
+      "within_budget": 120
+    },
+    "FilePool": {
+      "sessions": 120,
+      "positions": 974,
+      "retained": 958,
+      "complete": 118,
+      "tokens": 937292,
+      "within_budget": 120
+    },
+    "G32": {
+      "sessions": 120,
+      "positions": 974,
+      "retained": 699,
+      "complete": 87,
+      "tokens": 1031111,
+      "within_budget": 120
+    },
+    "Peer": {
+      "sessions": 120,
+      "positions": 974,
+      "retained": 890,
+      "complete": 110,
+      "tokens": 1053074,
+      "within_budget": 120
+    },
+    "restored_Peer_positions_lost_by_FilePool": 15
+  },
+  "regression_120_A": {
+    "Adaptive": {
+      "sessions": 120,
+      "positions": 832,
+      "retained": 832,
+      "complete": 120,
+      "tokens": 978001,
+      "within_budget": 120
+    },
+    "FilePool": {
+      "sessions": 120,
+      "positions": 832,
+      "retained": 832,
+      "complete": 120,
+      "tokens": 922864,
+      "within_budget": 120
+    },
+    "G32": {
+      "sessions": 120,
+      "positions": 832,
+      "retained": 579,
+      "complete": 83,
+      "tokens": 986324,
+      "within_budget": 120
+    },
+    "Peer": {
+      "sessions": 120,
+      "positions": 832,
+      "retained": 749,
+      "complete": 109,
+      "tokens": 1033192,
+      "within_budget": 120
+    }
+  },
+  "regression_98": {
+    "G32": {
+      "sessions": 98,
+      "positions": 792,
+      "retained": 660,
+      "complete": 78,
+      "tokens": 1534810,
+      "within_budget": 98
+    },
+    "Adaptive": {
+      "sessions": 98,
+      "positions": 792,
+      "retained": 792,
+      "complete": 98,
+      "tokens": 1382489,
+      "within_budget": 98
+    }
+  },
+  "separate_tool_output_qa": {
+    "model": "Synthetic DeepSeek-V4.1-Flash-1214",
+    "questions": 24,
+    "single_pairs": 35,
+    "expanded": {
+      "caps": [
+        2048
+      ],
+      "calls": 354,
+      "truncated": 0,
+      "correct_in_both_runs": {
+        "raw": {
+          "qa": 24,
+          "single_pair": 35
+        },
+        "cut": {
+          "qa": 8,
+          "single_pair": 13
+        },
+        "projected": {
+          "qa": 24,
+          "single_pair": 35
+        }
+      }
+    },
+    "short": {
+      "caps": [
+        48,
+        80,
+        192
+      ],
+      "calls": 354,
+      "truncated": 276,
+      "correct_in_both_runs": {
+        "raw": {
+          "qa": 12,
+          "single_pair": 2
+        },
+        "cut": {
+          "qa": 3,
+          "single_pair": 1
+        },
+        "projected": {
+          "qa": 11,
+          "single_pair": 2
+        }
+      }
+    }
+  }
+}
