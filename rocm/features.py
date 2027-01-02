@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 from device import GPU, I
 
-_TILE: Final = 32  # Matches native_head._token_stats raw-logit sum grouping.
+_TILE: Final = 32  # Preserve the reference readout's raw-logit sum grouping.
 
 
 def collect(g: GPU, q: int, k: int, questions: int, keys: int, counts: list[int]) -> NDArray[np.float32]:

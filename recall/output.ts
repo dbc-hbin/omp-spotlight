@@ -68,7 +68,7 @@ export function registerOutput(pi: ExtensionAPI, route: OutputRoute) {
 				return { ...message, content: [{ ...block, text: cached.text }] };
 			}
 			if (!("original" in trace) || !trace.original) return message;
-			if (!trace.steps.includes("window") && !(message.isError && trace.steps.includes("tests"))) return message;
+			if (!trace.steps.includes("window")) return message;
 			if (trace.outChars !== block.text.length) return message;
 			const text = compactPaths(block.text);
 			if (!text) return message;

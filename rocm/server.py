@@ -12,16 +12,26 @@ import time
 import zlib
 from concurrent.futures.process import BrokenProcessPool
 from http.server import BaseHTTPRequestHandler
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from urllib.parse import quote
 
 import zstandard
 
+# Spawn replays this file. Prefer the source tree's ranking over an old install
+# copy without exposing the Mac model or Recall package on sys.path.
+_root = Path(__file__).resolve().parent.parent
+if (_root / "sunbeam_mlx.py").is_file() and (_root / "ranking.py").is_file():
+    _spec = spec_from_file_location("ranking", _root / "ranking.py")
+    _ranking = module_from_spec(_spec)
+    _spec.loader.exec_module(_ranking)
+    sys.modules["ranking"] = _ranking
+
 import gpu_worker
 from backend import BACKEND
 from model import SUNBEAM
 from preferred import FORWARDED
-from ranking import FIELD_CHARS, LINE_PROBE, context_of
+from ranking import FIELD_CHARS, ranking_inputs
 from worker_pool import Server
 
 MAX_BODY = 32 * 1024**2
@@ -48,14 +58,7 @@ def decode(body, encoding):
         raise RequestError("items must be a non-empty list of strings")
     if not isinstance(questions, dict) or not 1 <= len(questions) <= 32:
         raise RequestError("expected 1-32 questions")
-    state = request.get("state") or {}
-    intent = (state.get("intent") or state.get("task") or "")[:FIELD_CHARS]
-    probes = {name: question["probe"].replace("{intent}", intent or "the result") for name, question in questions.items()}
-    if not all(isinstance(q, str) for q in probes.values()):
-        raise RequestError("expected string probes")
-    # OMP's generic line probe does not include the user's intent. Never replace a specific question.
-    query = intent.strip() if probes == {"line": LINE_PROBE} else ""
-    return items, probes, context_of(state, request.get("source")), query
+    return ranking_inputs(request)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -209,7 +212,6 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.reply(400, {'error': 'bad_request'})
         self.server.parked = False
-        self.server.last = time.monotonic()
         try:
             result = self.server.pool.submit(gpu_worker.rank_recall, *args, deadline).result()
             data = json.dumps(result, allow_nan=False).encode()

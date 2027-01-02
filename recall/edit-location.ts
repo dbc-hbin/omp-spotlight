@@ -7,7 +7,9 @@ const numbered = /^ *(\d+)(?:[ \t](.*))?$/;
 const identifiers = (s: string) => s.match(/[\p{L}_][\p{L}\p{N}_]{2,}/gu) ?? [];
 const words = (s: string) => identifiers(s.toLowerCase());
 
-function editFeatures(query: string, docs: readonly View[]): number[][][] {
+// A balanced edit-vs-background logit, not a calibrated probability.
+// Only a numbered, still-current source location can receive a new spot.
+export function editLocations(query: string, docs: readonly View[], prior: readonly number[][]) {
 	const files = new Map<string | number, FileState>();
 	const mentions = new Map<string, number>(), locations = new Map<string, number>();
 	const keys = new Set(words(query));
@@ -36,6 +38,7 @@ function editFeatures(query: string, docs: readonly View[]): number[][][] {
 				file.rows.set(m[1], { last: i, reads: (prev?.reads ?? 0) + 1, widest: Math.max(prev?.widest ?? 0, width), body: m[2]?.trim() ?? "" });
 			}
 		} else {
+			// Unnumbered rows still seed mentions and references for later documents.
 			for (let j = -1; j < lines.length; j++) {
 				const text = j < 0 ? path : lines[j];
 				references(text, i);
@@ -50,11 +53,12 @@ function editFeatures(query: string, docs: readonly View[]): number[][][] {
 	}
 	return docs.map(({ lines, search }, i) => {
 		const { file, first, width, base } = views[i];
+		if (first < 0) return lines.map(() => ({ retain: true, score: 0 }));
 		const named = words(base).some(w => keys.has(w));
 		let anchor = -Infinity, definition = -Infinity;
 		return lines.map((line, j) => {
 			const m = numbered.exec(line), body = m?.[2]?.trim() ?? "";
-			const row = m && first >= 0 ? file.rows.get(m[1]) : undefined;
+			const row = m ? file.rows.get(m[1]) : undefined;
 			const indent = (m?.[2]?.length ?? 0) - (m?.[2]?.trimStart().length ?? 0);
 			const decl = /^(?:async +)?(?:def|class|function|interface|type|fn) +([\w$]+)/.exec(body);
 			let hits = 0, symbol = false, reference = 0;
@@ -72,33 +76,22 @@ function editFeatures(query: string, docs: readonly View[]): number[][][] {
 			const lead = 1 / (1 + j - anchor);
 			if (symbol) anchor = j;
 			const offset = (j - first) / width;
-			return [
-				+search, +(first >= 0), +!!row, +(row?.last === i), +(file.copies.get(body) === 1),
+			const features = [
+				+search, 1, +!!row, +(row?.last === i), +(file.copies.get(body) === 1),
 				recent(i), +(i === active), recent(file.last), +(file.last === active && active >= 0), Math.log1p(file.views),
 				Math.log1p(row?.reads ?? 0), row ? Math.log(row.widest / width) : 0, Math.log1p(width),
-				offset, Math.abs(offset - 0.5), +(first >= 0 && j >= first && j - first < 4), +named,
+				offset, Math.abs(offset - 0.5), +(j >= first && j - first < 4), +named,
 				m ? recent(locations.get(`${base}:${m[1]}`)) : 0, reference, Math.log1p(hits), +symbol, lead,
 				1 / (1 + (j - definition) / 10), +!!decl, +/^(?:from|import|require)\b/.test(body),
 				+/^(?:if|elif|else|for|while|return|raise|except|throw|case)\b/.test(body), +/[^=!<>]=(?!=)/.test(body),
 				+/^(?:#|\/\/|\/\*|\*|"""|''')/.test(body), +(body.length >= 8 && /[a-z_]{2}/i.test(body)),
 				Math.log1p(indent), Math.log1p(body.length),
 			];
+			const raw = features.reduce((sum, x, k) => sum + x * weights.coef[k], weights.bias);
+			const retain = raw >= weights.protect;
+			if (!features[3] || !features[4] || features[27]) return { retain, score: 0 };
+			const p = Math.max(1e-7, Math.min(1 - 1e-7, prior[i][j]));
+			return { retain, score: weights.mix * raw + (1 - weights.mix) * Math.log(p / (1 - p)) };
 		});
 	});
-}
-
-// A balanced edit-vs-background logit, not a calibrated probability.
-// Only a numbered, still-current source location can receive a new spot.
-export function editLocations(query: string, docs: readonly View[], prior: readonly number[][]) {
-	return editFeatures(query, docs).map((rows, i) => rows.map((features, j) => {
-		const raw = features.reduce((sum, x, k) => sum + x * weights.coef[k], weights.bias);
-		const p = Math.max(1e-7, Math.min(1 - 1e-7, prior[i][j]));
-		const score = weights.mix * raw + (1 - weights.mix) * Math.log(p / (1 - p));
-		const [, view, , current, unique] = features;
-		const comment = features[27];
-		return {
-			retain: docs[i].search || !view || raw >= weights.protect,
-			score: current && unique && !comment ? score : 0,
-		};
-	}));
 }

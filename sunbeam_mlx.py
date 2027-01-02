@@ -16,11 +16,11 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from model import EFFORTS
-from ranking import FASTER_PACE, WINDOW_TOKENS
+from ranking import FASTER_PACE, WINDOW_TOKENS, document_key, token_windows
 from sunbeam_kv import DocumentCache, join_kv, probe_batches, scratch_buffers
 from sunbeam_layers import TILE_PREFILL_ABOVE, Projections, TinyConfig, TinyModel
 from sunbeam_readout import Document, LineLayout, Readout, ReadoutHead
-from sunbeam_tokenizer import CompactTokenizer, document_key, token_windows
+from sunbeam_tokenizer import CompactTokenizer
 
 _PREFIX: Final = "\n\n---\nFind all lines relevant to the following query:\n"
 _SUFFIX: Final = "\nRelevant lines:"

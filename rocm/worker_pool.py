@@ -117,7 +117,7 @@ class Server(ThreadingHTTPServer):
                 return
             quiet = time.monotonic() - self.last
             if quiet >= 45:
-                # On Windows empty_cache alone can leave over a GiB in WDDM.
+                # WDDM can retain GPU allocations until the worker exits.
                 self.standby()
             elif quiet >= 12 and not self.parked:
                 self.recent.clear()

@@ -24,7 +24,7 @@ function prefix(entries: readonly SessionMessageEntry[]) {
 	if (!task.trim()) return;
 	const steps = [];
 	const results = [];
-	const seen = new Set<string>();
+	const positions = new Map<string, number>();
 	for (let i = 1; i < entries.length; i += 2) {
 		const assistant = entries[i].message;
 		const result = entries[i + 1].message;
@@ -33,12 +33,12 @@ function prefix(entries: readonly SessionMessageEntry[]) {
 			result.compactedAt !== undefined || result.prunedAt !== undefined || result.collapsedStub) return;
 		const call = assistant.content[0];
 		if (call.type !== "toolCall" || call.name !== result.toolName || call.id !== result.toolCallId ||
-			seen.has(call.id) || typeof call.arguments.command !== "string") return;
-		seen.add(call.id);
+			positions.has(call.id) || typeof call.arguments.command !== "string") return;
+		positions.set(call.id, results.length);
 		steps.push({ tool: call.name, command: call.arguments.command, text: result.content[0].text });
 		results.push(entries[i + 1]);
 	}
-	return { task, steps, results };
+	return { task, steps, results, positions };
 }
 
 function capture(client: Spotlight.SpotlightRanker) {
@@ -120,7 +120,7 @@ export async function planWithHost(entries: SessionMessageEntry[], options: Plan
 	if (!Number.isSafeInteger(target) || target <= 0) throw new RangeError("Expected a positive token target");
 	const input = prefix(entries);
 	if (!input) return null;
-	const { task, steps, results } = input;
+	const { task, steps, results, positions } = input;
 	const { core, tokenizer, shakeCompactFooter } = host;
 	function count(branch: SessionMessageEntry[]) {
 		return branch.reduce((n, entry) => n + core.estimateShakeEntryTokens(entry, tokenizer), 0);
@@ -132,7 +132,11 @@ export async function planWithHost(entries: SessionMessageEntry[], options: Plan
 	const regions = core.collectAllShakeRegions(entries, tokenizer, config);
 	const ids = new Set(regions.flatMap(r => r.kind === "toolResult" ? [r.toolCallId] : []));
 	const members = regions.filter(r => r.kind !== "toolExchange" || !ids.has(r.toolCallId))
-		.map(r => r.kind === "toolResult" || r.kind === "toolExchange" ? [results.indexOf(r.entry)] : []);
+		.map(r => {
+			if (r.kind !== "toolResult" && r.kind !== "toolExchange") return [];
+			const i = positions.get(r.toolCallId);
+			return [i !== undefined && results[i] === r.entry ? i : -1];
+		});
 	if (members.length < 2 || members.some(m => m[0] === -1)) return null;
 	// Run stock compaction on a copy: both its coverage and its actual cost are model inputs.
 	async function rank() {
@@ -145,13 +149,18 @@ export async function planWithHost(entries: SessionMessageEntry[], options: Plan
 		const { request, scores } = client.result;
 		if (members.length !== request.items.length) return null;
 		core.applyShakeRegions(plan.items);
+		const levels = new Map<SessionMessageEntry, Core.ProgressiveShakeItem["level"]>();
+		for (const { region, level } of plan.items) {
+			if ((region.kind === "toolResult" || region.kind === "toolExchange") && !levels.has(region.entry)) {
+				levels.set(region.entry, level);
+			}
+		}
 		const kept = steps.map(({ text }, i) => {
 			const entry = branch[2 * i + 2];
-			const item = plan.items.find(({ region: r }) =>
-				(r.kind === "toolResult" || r.kind === "toolExchange") && r.entry === entry);
+			const level = levels.get(entry);
 			const lines = text.split("\n");
-			if (!item) return lines.map((_, j) => j);
-			if (item.level !== "compact" || entry.message.role !== "toolResult") return [];
+			if (level === undefined) return lines.map((_, j) => j);
+			if (level !== "compact" || entry.message.role !== "toolResult") return [];
 			const block = entry.message.content[0];
 			return block?.type === "text" ? digestLines(lines, block.text) : [];
 		});

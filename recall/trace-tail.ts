@@ -1,4 +1,4 @@
-import { windowFormat } from "./window-format";
+import type { WindowFormat } from "./window-format";
 
 const header = "Traceback (most recent call last):";
 const frame = /^  File ".+", line \d+(?:, in .+)?$/;
@@ -7,7 +7,7 @@ const link = /^(?:During handling of the above exception, another exception occu
 // An OMP fold can leave a statement or its caret without the preceding File line.
 // Only repair a single CPython chain, retaining the causal exceptions and the
 // terminal frame bodies. Independent tracebacks must not overwrite each other.
-export function traceTail(lines: readonly string[], visible: ReadonlySet<number>, status: string, url: string,
+export function traceTail(lines: readonly string[], visible: ReadonlySet<number>, format: WindowFormat | undefined,
 	fits: (s: string) => boolean) {
 	const first = lines.indexOf(header);
 	if (first < 0 || first > 6) return;
@@ -42,10 +42,7 @@ export function traceTail(lines: readonly string[], visible: ReadonlySet<number>
 		while (i < next) keep.add(i++);
 	}
 	if (!orphan) return;
-	const format = windowFormat(lines, status, url);
 	if (!format) return;
-	// Dedupe can make cost non-monotonic. Accept only a measured fit, never
-	// split a frame, and cap work logarithmically even on recursive traces.
 	let best: string | undefined;
 	let tail = lines.length;
 	let low = 0;

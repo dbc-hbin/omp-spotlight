@@ -17,42 +17,38 @@ class SourceModel:
         mx.eval(self.line, self.tail, self.guard, self.domain)
 
     @staticmethod
-    def prepare(task: str, steps: list[dict]) -> list[np.ndarray]:
+    def prepare(task: str, steps: list[dict], *, full: bool = True) -> list[np.ndarray]:
         """Compute the shared CPU design before the ranked request arrives."""
-        return _design(task, steps) if steps else []
+        return _design(task, steps, full=full) if steps else []
 
     def predict(
         self,
         task: str,
         steps: list[dict],
         blocks: list[np.ndarray] | None = None,
+        *,
+        full: bool = True,
     ) -> list[np.ndarray]:
-        """Return one (n_lines, 8) float32 numpy matrix per step."""
+        """Return one (n_lines, 8) float32 matrix per step, or 6 columns when full=False."""
         if not steps:
             return []
         if blocks is None:
-            blocks = self.prepare(task, steps)
+            blocks = self.prepare(task, steps, full=full)
         x = np.vstack(blocks)
         f = self.line
         p = self.tail
-        d = self.domain
-        assert x.shape[1] == len(d["mean"]) == 78 and len(f["mean"]) == 54
-        assert len(self.guard["mean"]) == 62
+        assert x.shape[1] >= 54 and len(f["mean"]) == 54
         z = mx.clip((mx.array(x[:, :54]) - f["mean"]) / f["scale"], -6, 6)
         base = z @ f["u"] + f["b"]
         tail = z @ p["u"] + mx.tanh(z @ p["w"] + p["b"]) @ p["v"] + p["bias"]
-        guard = _logits(mx, mx.array(x[:, :62]), self.guard)
-        logits = _score(mx, mx.clip((mx.array(x) - d["mean"]) / d["scale"], -5, 5), d)
-        domain = 0.65 * logits[:, 0] + 0.35 * logits[:, 1]
-        mx.eval(base, tail, guard, domain)
-        a = np.column_stack(
-            [
-                np.asarray(base),
-                x[:, [47, 48, 51]],
-                np.asarray(tail),
-                np.asarray(guard),
-                np.asarray(domain),
-            ]
-        )
+        extra = ()
+        if full:
+            d = self.domain
+            assert x.shape[1] == len(d["mean"]) == 78 and len(self.guard["mean"]) == 62
+            guard = _logits(mx, mx.array(x[:, :62]), self.guard)
+            logits = _score(mx, mx.clip((mx.array(x) - d["mean"]) / d["scale"], -5, 5), d)
+            extra = (guard, 0.65 * logits[:, 0] + 0.35 * logits[:, 1])
+        mx.eval(base, tail, *extra)
+        a = np.column_stack((np.asarray(base), x[:, [47, 48, 51]], np.asarray(tail), *map(np.asarray, extra)))
         assert np.isfinite(a).all()
         return np.split(a, np.cumsum([len(b) for b in blocks])[:-1])

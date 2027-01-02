@@ -1,5 +1,6 @@
 """Tool context and multi-file ranking for local Sunbeam requests."""
 
+import hashlib
 import math
 import re
 from collections.abc import Callable
@@ -37,6 +38,31 @@ _LITERAL: Final = re.compile(r"""['"]|\b\d+\b""", re.ASCII)
 LINE_PROBE: Final = "The most important line in this output is: `"
 
 
+def document_key(items: list[str]) -> bytes:
+    """Preserve item boundaries even when strings contain embedded newlines."""
+    h = hashlib.blake2b(digest_size=32)
+    for item in items:
+        data = item.encode()
+        h.update(len(data).to_bytes(8, "little"))
+        h.update(data)
+    return h.digest()
+
+
+def token_windows(rows: list[list[int]], limit: int):
+    """Keep complete lines together and cap an oversized line at one window."""
+    start = 0
+    while start < len(rows):
+        end, size = start, 0
+        while end < len(rows):
+            length = min(len(rows[end]), limit)
+            if size + length > limit:
+                break
+            size += length
+            end += 1
+        yield end, size, [row[:limit] for row in rows[start:end]]
+        start = end
+
+
 def context_of(state, source):
     parts = [
         ("Task", state.get("task")),
@@ -45,6 +71,15 @@ def context_of(state, source):
         ("Command", source),
     ]
     return "\n".join(f"{name}: {text[:FIELD_CHARS]}" for name, text in parts if text)
+
+
+def ranking_inputs(request):
+    state = request.get("state") or {}
+    intent = (state.get("intent") or state.get("task") or "")[:FIELD_CHARS]
+    probes = {name: q["probe"].replace("{intent}", intent or "the result") for name, q in request["questions"].items()}
+    # Only OMP's generic line probe needs the intent supplied separately.
+    query = intent.strip() if probes == {"line": LINE_PROBE} else ""
+    return request["items"], probes, context_of(state, request.get("source")), query
 
 
 def search_documents(items: list[str]) -> list[list[str]]:

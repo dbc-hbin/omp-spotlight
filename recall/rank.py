@@ -14,8 +14,7 @@ import select
 import sys
 from collections.abc import Callable
 from copy import copy
-from dataclasses import replace
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,13 +39,14 @@ def _normal_pressure() -> bool:
 
 
 @cache
-def _scorer_factory() -> Callable[[dict[str, mx.array]], tuple[SunbeamScorer, list[mx.array]]]:
+def _scorer_factory() -> Callable[[str, dict[str, mx.array]], tuple[SunbeamScorer, list[mx.array]]]:
     """Build the local model once per burst. Do not cache input tokens, scores or KV pairs."""
     import mlx.core as mx
     from model import DEFAULT, REVISION, SUNBEAM, local_medium
     from sunbeam_kv import DocumentCache
     from sunbeam_mlx import SunbeamScorer, configure_runtime
     from sunbeam_readout import Readout
+    from sunbeam_worker import _MEDIUM_FILES, _medium_profiles
 
     if not mx.metal.is_available() or mx.default_device() != mx.gpu:
         raise SystemExit(3)
@@ -58,31 +58,11 @@ def _scorer_factory() -> Callable[[dict[str, mx.array]], tuple[SunbeamScorer, li
     )
 
     class JointScorer(SunbeamScorer):
-        factors: dict[str, mx.array]
         peaks: list[mx.array]
 
-        def for_request(self, factors: dict[str, mx.array]) -> tuple[SunbeamScorer, list[mx.array]]:
-            """Share immutable weights but keep document state and readout peaks request-local."""
-            branch = copy(self)
-            branch._documents = DocumentCache()
-            branch.factors = factors
-            branch.peaks = []
-            return branch, branch.peaks
-
         def _features(self, batch: list[tuple[mx.array, Readout]]) -> None:
-            routed = []
-            for ids, readout in batch:
-                if not readout.prefill:
-                    base = readout.adapters
-                    merged = self.factors if not base else {
-                        k: mx.concatenate([v, self.factors[k]], axis=1 if k.endswith(".a") else 0)
-                        for k, v in base.items()
-                    }
-                    # replace shares the feature list consumed by the original native head.
-                    readout = replace(readout, adapters=merged)
-                routed.append((ids, readout))
-            super()._features(routed)
-            for _, readout in routed:
+            super()._features(batch)
+            for _, readout in batch:
                 if not readout.prefill:
                     # First statistic, eight heads per global layer, in layer order.
                     self.peaks.append(mx.concatenate([x[:, :8] for x in readout.features], axis=1))
@@ -90,7 +70,28 @@ def _scorer_factory() -> Callable[[dict[str, mx.array]], tuple[SunbeamScorer, li
     scorer = JointScorer(folder, DEFAULT)
     if scorer.depth != 15 or scorer.group_size != 32:
         raise SystemExit(4)
-    return scorer.for_request
+
+    @lru_cache(maxsize=1)
+    def profiles(_generation: tuple[tuple[int, ...], ...]) -> dict[str, JointScorer]:
+        """Refresh only the profiles when a checkpoint changes between requests."""
+        return _medium_profiles(scorer, recall=True)
+
+    def for_request(profile, factors):
+        generation = tuple(
+            (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            for st in map(Path.stat, _MEDIUM_FILES)
+        )
+        branch = copy(profiles(generation)[profile])
+        branch._documents = DocumentCache()
+        branch.peaks = []
+        # _ask passes these to every query window; document prefill never sees them.
+        branch.adapters = factors if not branch.adapters else {
+            k: mx.concatenate([v, factors[k]], axis=1 if k.endswith(".a") else 0)
+            for k, v in branch.adapters.items()
+        }
+        return branch, branch.peaks
+
+    return for_request
 
 
 def _rank(domain: Domain, query: str, lines: list[str]) -> tuple[list[float], int]:
@@ -99,17 +100,15 @@ def _rank(domain: Domain, query: str, lines: list[str]) -> tuple[list[float], in
         raise SystemExit(3)
     path = joint_path(domain)
     import mlx.core as mx
-    from model import DEFAULT
-    from ranking import LINE_PROBE, context_of
-    from sunbeam_worker import _ranking_score
+    from ranking import LINE_PROBE, context_of, readout_profile
 
     factors, metadata = mx.load(str(path), return_metadata=True)
     verify_metadata(domain, metadata)
     correction = factors.pop("readout")
-    scorer, peaks = _scorer_factory()(factors)
-    rank = _ranking_score(scorer, DEFAULT)
     context = context_of({"task": query}, "read" if domain == "code" else "grep")
-    (prior,), tokens = rank(lines, [LINE_PROBE], context, None)
+    probes = [LINE_PROBE]
+    scorer, peaks = _scorer_factory()(readout_profile(lines, probes, context), factors)
+    (prior,), tokens = scorer.score(lines, probes, context)
     # Normalize over all candidates, not independently within tokenizer windows.
     x = mx.clip(mx.concatenate(peaks, axis=0), -15, 0)
     if x.shape != (len(lines), 24) or len(prior) != len(lines):

@@ -59,24 +59,30 @@ def summarize(task: str, steps: list[dict]) -> tuple[list[int], np.ndarray | Non
     n = len(steps)
     paths = [source(s) for s in steps]
     query = words(task)
-    calls = [words(s['command']) for s in steps]
     views = [{m[1]: m[2].strip() for ln in s['text'].split('\n') if (m := ROW.match(ln))} if paths[i] else {} for i, s in enumerate(steps)]
     body = [words('\n'.join(v.values())) for v in views]
     freq = Counter(w for v in body for w in v)
     hits = [sum(freq[w] ** -.5 for w in v & query) for v in body]
     top = max(hits) + 1
-    features_list = []
+    by_path = {}
+    for j, p in enumerate(paths):
+        by_path.setdefault(p, []).append(j)
+    remaining = sum(len(s['text']) for s in steps)
+    total = max(1, remaining)
+    ids, features_list = [], []
     for i, (path, v) in enumerate(zip(paths, views, strict=True)):
+        length = len(steps[i]['text'])
+        remaining -= length
         if not v:
-            features_list.append(None)
             continue
-        stem = posixpath.basename(path).split('.')[0]
-        same = [j for j, q in enumerate(paths) if q == path]
+        ids.append(i)
+        name = posixpath.basename(path)
+        stem = name.split('.')[0]
+        same = by_path[path]
         after = same[same.index(i) + 1:]
         same_later = set().union(*(set(views[j]) for j in after))
         near = steps[max(0, i - 2):i]
         nexts = steps[i + 1:i + 4]
-        name = posixpath.basename(path)
         sw = words(stem.replace('_', ' '))
         other = body[i] - query
         support = words(' '.join(s['text'][:2500] for s in near))
@@ -94,15 +100,13 @@ def summarize(task: str, steps: list[dict]) -> tuple[list[int], np.ndarray | Non
             any(name in s['text'] for s in near), any(name in s['text'] for s in nexts),
             any('view ' in s['command'] for s in nexts),
             sum(s['tool'] == 'execute_bash' for s in nexts), bool(' [' in steps[i]['command']),
-            len(steps[i]['text']) / max(1, sum(len(s['text']) for s in steps)),
-            sum(len(s['text']) for s in steps[i + 1:]) / max(1, sum(len(s['text']) for s in steps)),
+            length / total, remaining / total,
             sum(x in task for x in v.values() if len(x) >= 12),
             max((len(words(line) & query) for line in v.values()), default=0),
         ])
-    ids = [i for i, x in enumerate(features_list) if x is not None]
-    f = np.asarray([features_list[i] for i in ids], dtype='f')
-    if not len(f):
+    if not ids:
         return ids, None
+    f = np.asarray(features_list, dtype='f')
     return ids, np.column_stack([f, (f - f.mean(0)) / (f.std(0) + .15)])
 
 

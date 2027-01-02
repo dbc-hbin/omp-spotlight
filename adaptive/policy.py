@@ -7,11 +7,15 @@ import numpy as np
 
 from .action import NOTICE, ROW, Action, features, source
 from .continuity import SIGNATURE, Continuity
-from .regions import Regions, smooth
+from .regions import Regions, smooth, view_bytes
 from .source import SourceModel
 from .transfer import Transfer
 
 LEVELS = (.60, .74, .88, 1.)
+
+
+def _view_tools(steps: list[dict]) -> set[str]:
+    return {s['tool'] for s in steps if s['command'].startswith('view ')}
 
 
 def _signals(
@@ -23,8 +27,8 @@ def _signals(
     charge: int,
     priorities: list[list[float]],
     cap: int,
+    paths: list[str],
 ) -> np.ndarray | None:
-    paths = [source(s) for s in steps]
     freq = Counter(x for x in paths if x)
     scored, sizes, lengths, recent = [], [], [], 0
     for i, ((lines, _, code), priority) in enumerate(zip(docs, priorities, strict=True)):
@@ -130,7 +134,7 @@ class Adaptive:
             return base_priorities, base_cap
         frequencies = Counter(paths)
         action = self.transfer.predict(task, steps)
-        local = self.continuity.predict(task, steps, docs)
+        local = self.continuity.predict(task, steps, docs, paths=paths)
         assert np.isfinite(action).all() and len(action) == len(steps)
         scores = [list(z) for z in base_priorities]
         spare = target - base_cap
@@ -147,7 +151,7 @@ class Adaptive:
             declarations = np.array([bool(SIGNATURE.match(ROW.match(lines[i])[2].strip())) for i in idx])
             near = np.array([np.any(declarations[max(0, k - 3):k + 1]) for k in range(len(idx))])
             bonus += near * .20
-            neighborhood = np.convolve(np.pad(focus, (3, 3), mode='edge'), np.ones(7) / 7, mode='valid')
+            neighborhood = smooth(focus, 3)
             bonus += .08 * np.clip(neighborhood, 0, 3)
             w = u + bonus * weight
             if j == views[-1] and frequencies[paths[j]] == 1:
@@ -171,23 +175,27 @@ class Adaptive:
     ) -> Allocation:
         """Return final adaptive line priorities and token cap."""
         target = plan['target']
-        paths = [source(step) for step in steps]
-        protocols = {step['tool'] for step, path in zip(steps, paths, strict=True) if path}
-        x = self.source_model.predict(task, steps, source_design)
-        peer = self.regions.peer(steps, plan, scores, [z[:, :6] for z in x])
-        texts, charge = features(steps)
-        if protocols != {'str_replace_editor'}:
-            size = sum(len(z['text'].encode()) for z in steps if z['command'].startswith('view '))
-            base_priorities = peer
+        tools = _view_tools(steps)
+        editor = tools == {'str_replace_editor'}
+        x = self.source_model.predict(task, steps, source_design, full=editor)
+        size = view_bytes(steps)
+        peer = self.regions.peer(steps, plan, scores, [z[:, :6] for z in x] if editor else x, size=size)
+        if not editor:
             base_cap = int(target * min(1., .78 + .22 * size / (3 * target)))
-        else:
+            # Mixed views still need _balance when only editor views contain code.
+            if 'str_replace_editor' not in tools:
+                return {'priorities': peer, 'cap': base_cap}
+        paths = [source(step) for step in steps]
+        texts, charge = features(steps)
+        base_priorities = peer
+        if editor:
             action = self.action.predict(task, steps)
             base_priorities, base_cap = self._pool(task, steps, target, peer, x, action, paths, texts, charge)
         priorities, cap = self._balance(
             task, steps, target, base_priorities, base_cap, peer, paths, texts,
         )
-        if protocols == {'str_replace_editor'}:
-            z = _signals(task, steps, target, plan['after'], texts, charge, priorities, cap)
+        if editor:
+            z = _signals(task, steps, target, plan['after'], texts, charge, priorities, cap, paths)
             if z is not None:
                 m = self.risk
                 offset = np.interp(cap / target, LEVELS, m['offset'])

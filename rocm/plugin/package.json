@@ -1,6 +1,6 @@
 {
   "name": "omp-spotlight-rocm",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "type": "module",
   "description": "Local Spotlight ranking on Windows with 4-bit Sunbeam Low, Medium and High on AMD ROCm or NVIDIA CUDA",

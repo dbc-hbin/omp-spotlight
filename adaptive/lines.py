@@ -43,5 +43,5 @@ def windows(task: str, steps: list[dict]) -> list[np.ndarray]:
                     bool(re.search(r"[=:()]", body)),
                 ]
             )
-        out.append(np.column_stack((x, np.asarray(extra, "f"))).astype("f"))
+        out.append(np.column_stack((x, np.asarray(extra, "f"))))
     return out[::-1]

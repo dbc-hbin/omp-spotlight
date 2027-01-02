@@ -61,28 +61,6 @@ def _install_index(source: mmap.mmap, path: Path) -> None:
         dest.replace(path)
 
 
-def document_key(items: list[str]) -> bytes:
-    """Preserve item boundaries even when strings contain embedded newlines."""
-    h = hashlib.blake2b(digest_size=32)
-    for item in items:
-        data = item.encode()
-        h.update(len(data).to_bytes(8, "little"))
-        h.update(data)
-    return h.digest()
-
-
-def token_windows(rows: list[list[int]], limit: int):
-    """Keep complete lines together and cap an oversized line at one window."""
-    start = 0
-    while start < len(rows):
-        end, size = start, 0
-        while end < len(rows) and size + min(len(rows[end]), limit) <= limit:
-            size += min(len(rows[end]), limit)
-            end += 1
-        yield end, size, [row[:limit] for row in rows[start:end]]
-        start = end
-
-
 class CompactTokenizer:
     """The pinned tokenizer's BPE, without BOS/EOS insertion or document caching."""
 

@@ -13,7 +13,7 @@ import zstandard
 
 from model import DEFAULT, MODELS, SUNBEAM, fetch, local_medium
 from preferred import FORWARDED, Preferred
-from ranking import FIELD_CHARS, LINE_PROBE, context_of, score_search, search_documents
+from ranking import FIELD_CHARS, ranking_inputs, score_search, search_documents
 from sunbeam_worker import SunbeamWorker
 
 PORT = 8791
@@ -39,12 +39,7 @@ def decode(body, encoding):
         raise ValueError("items must be a non-empty list of strings")
     if not 1 <= len(questions) <= 32:
         raise ValueError("expected 1-32 questions")
-    state = request.get("state") or {}
-    intent = (state.get("intent") or state.get("task") or "")[:FIELD_CHARS]
-    probes = {name: question["probe"].replace("{intent}", intent or "the result") for name, question in questions.items()}
-    # OMP's generic line probe does not include the user's intent. Never replace a specific question.
-    query = intent.strip() if probes == {"line": LINE_PROBE} else ""
-    return items, probes, context_of(state, request.get("source")), query
+    return ranking_inputs(request)
 
 
 class Handler(BaseHTTPRequestHandler):

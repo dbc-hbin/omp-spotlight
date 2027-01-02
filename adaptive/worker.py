@@ -21,7 +21,7 @@ def main() -> None:
     """Consume only the caller's in-memory SDK projection, not the session store."""
     import mlx.core as mx
 
-    from adaptive.policy import Adaptive
+    from adaptive.policy import Adaptive, _view_tools
     from adaptive.source import SourceModel
 
     model_dir = Path(sys.argv[1])
@@ -39,7 +39,7 @@ def main() -> None:
             return
         prefix = json.loads(line)
         task, steps = prefix["task"], prefix["steps"]
-        source_design = SourceModel.prepare(task, steps)
+        source_design = SourceModel.prepare(task, steps, full=_view_tools(steps) == {"str_replace_editor"})
         ranked = sys.stdin.readline()
         if not ranked:
             return

@@ -1,4 +1,4 @@
-import { windowFormat } from "./window-format";
+import { windowFormat, type WindowFormat } from "./window-format";
 
 const session = "============================= test session starts ==============================";
 const invocation = /^(([\w./+-]*\/)?[\w+-]+\.py::(?:\w+::)*test_)(\S+)(.*)$/;
@@ -49,13 +49,14 @@ function failureLabels(line: string) {
 }
 
 export function testEvents(
-	lines: readonly string[], query: string, status: string, url: string, fits: (s: string) => boolean,
+	lines: readonly string[], query: string, status: string, url: string, format: WindowFormat | undefined,
+	fits: (s: string) => boolean,
 ): string | undefined {
 	const start = lines.indexOf(session);
 	if (start < 0 || !/^platform \S+ -- Python .+, pytest-/.test(lines[start + 1]) || lines.lastIndexOf(session) !== start) return;
 	const count = lines.findIndex((line, i) => i > start && (collection.test(line) || /^collected \d+ items$/.test(line)));
 	if (count < 0) return;
-	const plain = windowFormat(lines, status, url);
+	const plain = format;
 	if (!plain) return;
 	const keep = new Set([start, count]);
 	const details = new Set<number>();

@@ -15,7 +15,7 @@ import { traceTail } from "./trace-tail";
 import { pytestWindows } from "./pytest-windows";
 import { shellGaps } from "./shell-gaps";
 import { traceBundles } from "./trace-bundles";
-import { windowFormat } from "./window-format";
+import { windowFormat, type WindowFormat } from "./window-format";
 
 type Position = number | [number, number] | null;
 const maxBytes = 256 * 1024;
@@ -62,38 +62,42 @@ function visibleLines(source: string[], shown: string[], trace: { readonly map: 
 	return next === source.length + 1 ? visible : undefined;
 }
 
-function render(lines: string[], keep: ReadonlySet<number>, header: {readonly status: string; readonly url: string; readonly dense?: boolean; readonly search: boolean}) {
+function render(lines: string[], keep: ReadonlySet<number>, header: {readonly status: string; readonly url: string; readonly dense?: boolean; readonly search: boolean},
+	geometry?: { map: Position[]; kept: [number, number][]; why: string }) {
 	const { status, url } = header;
 	const search = header.search;
 	const text = [status];
-	const map: Position[] = [null];
-	const kept: [number, number][] = [];
-	let why = "";
+	if (geometry) geometry.map.push(null);
 	for (let i = 0; i < lines.length;) {
 		const start = i;
 		if (keep.has(i)) {
 			while (i < lines.length && keep.has(i)) {
 				text.push(lines[i]);
-				map.push(++i);
+				i++;
+				if (geometry) geometry.map.push(i);
 			}
-			kept.push([start + 1, i]);
-			why += "s".repeat(i - start);
+			if (geometry) {
+				geometry.kept.push([start + 1, i]);
+				geometry.why += "s".repeat(i - start);
+			}
 		} else {
 			while (i < lines.length && !keep.has(i)) i++;
-			map.push([start + 1, i]);
 			const range = `${start + 1}-${i}`;
 			if (search) text.push(`… [${range}]`);
 			else if (header.dense) text.push(`…${i - start}…`);
 			else text.push(`… [${i - start} lines: read ${url}:${range}]`);
-			why += "f".repeat(i - start);
+			if (geometry) {
+				geometry.map.push([start + 1, i]);
+				geometry.why += "f".repeat(i - start);
+			}
 		}
 	}
 	if (search) text.push(`[cut: ${url}]`);
 	if (header.dense) {
 		text.push(url);
-		map.push(null);
+		if (geometry) geometry.map.push(null);
 	}
-	return { body: text.join("\n"), map, kept, why };
+	return text.join("\n");
 }
 
 export interface OutputRoute {
@@ -236,7 +240,7 @@ export function registerRestore(pi: ExtensionAPI, { active, score }: OutputRoute
 			for (const i of order.slice(0, 8)) {
 				if (visible.has(i) || !/^[^:\n]+:\d+:/.test(lines[i]) || /:\/\/|[\x00-\x08\x0b-\x1f]/.test(lines[i])) continue;
 				keep.add(i);
-				const next = compactPaths(render(lines, keep, header).body);
+				const next = compactPaths(render(lines, keep, header));
 				if (next && counter.countTokens(next) < limit) best = next;
 				else keep.delete(i);
 				if (best) break;
@@ -300,23 +304,25 @@ export function registerRestore(pi: ExtensionAPI, { active, score }: OutputRoute
 			window,
 			query,
 			heat: typeof original.heat === "string" ? original.heat : "",
-			fits: keep => fits(render(lines, keep, header).body),
-			fitsDense: keep => fits(render(lines, keep, { ...header, dense: true }).body),
+			fits: keep => fits(render(lines, keep, header)),
+			fitsDense: keep => fits(render(lines, keep, { ...header, dense: true })),
 		}) : undefined;
 		if (session !== ctx.sessionManager.getSessionId() || !active()) return;
 		// Group only the model's view. The tool_result and its source map stay literal.
 		const projectWindow = (keep: ReadonlySet<number>, before: string, budget: number) => {
 			if (!available()) return;
+			let format: WindowFormat | undefined;
 			const total = suffix ? counter.countTokens(before) : budget;
 			const within = (body: string) => counter.countTokens(body) <= budget &&
 				(!suffix || counter.countTokens(body + suffix) <= total);
 			let grouped = event.isError && command && lines.some(line => line.startsWith("FAILED "))
 				? groupFailures(lines, visible, keep, header.status, header.url, within) : undefined;
 			if (!grouped && (window || testRun) && lines.length <= 1024) {
-				const format = windowFormat(lines, header.status, header.url);
-				if (!format) return;
+				const plain = windowFormat(lines, header.status, header.url);
+				if (!plain) return;
+				format = plain;
 				const propose = (positions: ReadonlySet<number>) => {
-					const body = format(positions);
+					const body = plain(positions);
 					return within(body) ? body : undefined;
 				};
 				grouped = shellGaps(lines, keep, propose) ?? traceBundles(lines, keep, propose) ??
@@ -329,10 +335,12 @@ export function registerRestore(pi: ExtensionAPI, { active, score }: OutputRoute
 				const fitsView = (body: string) => counter.countTokens(body) <= ceiling &&
 					(!suffix || counter.countTokens(body + suffix) <= withSuffix);
 				const task = query();
-				const view = initializer(lines, task, header.status, header.url, fitsView) ??
-					reportBlocks(lines, keep, header.status, header.url, fitsView) ??
-					traceTail(lines, keep, header.status, header.url, fitsView) ??
-					testEvents(lines, task, header.status, header.url, fitsView);
+				let view = initializer(lines, task, header.status, header.url, fitsView);
+				if (view === undefined) {
+					const plain = format ?? windowFormat(lines, header.status, header.url);
+					view = reportBlocks(lines, keep, plain, fitsView) ?? traceTail(lines, keep, plain, fitsView) ??
+						testEvents(lines, task, header.status, header.url, plain, fitsView);
+				}
 				if (view && fitsView(view)) grouped = view;
 			}
 			if (grouped) save(key, before, grouped + suffix, command);
@@ -344,13 +352,13 @@ export function registerRestore(pi: ExtensionAPI, { active, score }: OutputRoute
 		// Only spend savings from verified progress and gap markers. Keep each exact spill range.
 		for (const i of selection.additions ?? []) {
 			selected.add(i);
-			const trial = render(lines, selected, format);
-			if (!fits(trial.body)) selected.delete(i);
+			if (!fits(render(lines, selected, format))) selected.delete(i);
 		}
 		if (ranked && selected.size === visible.size && [...selected].every(i => visible.has(i))) {
 			return projectWindow(visible, block.text, Math.min(tokenLimit, fullLimit));
 		}
-		const { body, ...geometry } = render(lines, selected, format);
+		const geometry: { map: Position[]; kept: [number, number][]; why: string } = { map: [], kept: [], why: "" };
+		const body = render(lines, selected, format, geometry);
 		const outTokens = counter.countTokens(body);
 		const text = body + suffix;
 		if (outTokens > tokenLimit || counter.countTokens(text) > fullLimit) return;

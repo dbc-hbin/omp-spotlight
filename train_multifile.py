@@ -17,8 +17,7 @@ from calibrate import STDLIB
 from model import DEFAULT, fetch
 from ranking import _NUMBER, _line_weight, _quantity_terms, search_documents
 from sunbeam_mlx import LORA_LAYERS, LORA_RANK, SunbeamScorer, configure_runtime
-from sunbeam_readout import ReadoutHead
-from train_backbone import HEAD, Sample, forward, initialize, optimize, prepare
+from train_backbone import HEAD, Sample, forward, initialize, midpoint_head, optimize, prepare
 from train_spotlight import MODULES
 
 SEED = 1637
@@ -128,9 +127,7 @@ def main():
     mx.random.seed(SEED)
     configure_runtime(True)
     scorer = SunbeamScorer(fetch(), DEFAULT)
-    base = scorer.head.weights
-    tuned = mx.load(str(HEAD))
-    head = ReadoutHead({**base, **{k: base[k] + 0.5 * (v - base[k]) for k, v in tuned.items()}})
+    head = midpoint_head(scorer, mx.load(str(HEAD)))
     samples = []
     digest = hashlib.sha256()
     started = time.monotonic()

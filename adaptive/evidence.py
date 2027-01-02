@@ -77,19 +77,17 @@ def design(
     topic = tokens(context.split("\nAgent:", 1)[0])
     bags = [tokens(t) for t in items]
     freq = Counter(k for bag in bags for k in bag)
-    paths = [set(PATH.findall(t.lower())) for t in items]
-    topics = [{x.split("/")[-1] for x in files} for files in paths]
-    flags = np.array(
-        [[int(bool(r.search(t))) for r in SIGNALS] for t in items], np.float32
-    )
+    topics = [{x.split("/")[-1] for x in PATH.findall(t.lower())} for t in items]
+    flags = np.array([[int(bool(r.search(t))) for r in SIGNALS] for t in items], np.float32)
     pos = np.arange(n) / max(1, n - 1)
     x = []
     for i, (t, bag) in enumerate(zip(items, bags, strict=True)):
-        hdr = t.split("]", 1)[0]
-        io = t.split("]", 1)[-1]
+        parts = t.split("]", 1)
+        hdr, io = parts[0], parts[-1]
         matches = bag & q
         names = topics[i]
         rare = sum(1 / freq[v] for v in matches)
+        header_tokens = tokens(hdr)
         x.append(
             [
                 len(t) / 1600,
@@ -97,8 +95,8 @@ def design(
                 len(matches) / 20,
                 len(topic & bag) / 20,
                 rare / 8,
-                len(tokens(hdr) & topic) / 4,
-                len(tokens(hdr) & q) / 5,
+                len(header_tokens & topic) / 4,
+                len(header_tokens & q) / 5,
                 len(names) / 12,
                 bool(names),
                 bool(tokens(" ".join(names)) & topic),
@@ -117,11 +115,11 @@ def design(
     )
     after = np.triu(links, 1)
     before = after.T
+    after_max = after.max(1)
+    before_max = before.max(1)
 
     def pool(matrix: np.ndarray) -> np.ndarray:
-        return (matrix @ flags) / np.maximum(
-            matrix.sum(1, keepdims=True), 1
-        )
+        return (matrix @ flags) / np.maximum(matrix.sum(1, keepdims=True), 1)
 
     raw = np.stack([p[0], p[1], np.maximum(p[0], 0.72 * p[1])], 1)
     z = np.log(np.clip(raw, 1e-5, 1)) - np.log(np.clip(1 - raw, 1e-5, 1))
@@ -136,14 +134,14 @@ def design(
             1 / (1 + n - np.arange(n)),
             np.array(x),
             flags,
-            after.max(1),
-            before.max(1),
+            after_max,
+            before_max,
             after.sum(1) / 4,
             before.sum(1) / 4,
             pool(before),
             pool(after),
-            flags * after.max(1)[:, None],
-            flags * before.max(1)[:, None],
+            flags * after_max[:, None],
+            flags * before_max[:, None],
         ]
     )
     return np.clip(result, -4, 4).astype(np.float32)

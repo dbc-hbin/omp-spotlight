@@ -1,10 +1,9 @@
 import { channel } from "node:diagnostics_channel";
 import type { LogPolicy } from "./diagnostics";
 import { diagnosticScores } from "./log-head";
-import { omissionRisk } from "./omission";
+import { omissionRisk, terms } from "./omission";
 
 const decisions = channel("sunbeam:omission");
-const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu));
 const diagnostic = /^(?:E\s+|>\s+|[-+] |at |File "|(?:actual|expected|received|left|right):)|\b(?:failed|fatal|panic|traceback|assert\w*|\w*error|\w*exception|mismatch|denied|not found|timed out)\b/i;
 const progress = /^(?:PASS\b|ok \d+\b|# Subtest:|duration_ms:|type: 'test'|[✓✔])|\bPASSED\s*\[|\b0 errors?$/i;
 const unsafe = /:\/\/|[\x00-\x08\x0b-\x1f\x7f-\x9f]|^\s*\[exit code\b/;
@@ -15,11 +14,11 @@ export async function recoverLog(lines: readonly string[], visible: ReadonlySet<
 	const query = policy.query().trim().slice(0, 700);
 	if (!query || lines.some(line => /^…\d+…$/.test(line))) return;
 	if (policy.window && !lines.some(line => diagnostic.test(line.trim()))) return;
-	const risk = omissionRisk(lines, visible, query);
+	const queryTerms = terms(query);
+	const risk = omissionRisk(lines, visible, queryTerms);
 	const route = policy.window ? "window" : "tests";
 	decisions.publish({ route, risk });
 	if (risk < 0.44) return;
-	const terms = words(query);
 	const shown = new Set(Array.from(visible, i => lines[i].trim()));
 	const candidates: { readonly index: number; readonly relevance: number }[] = [];
 	for (const [index, raw] of lines.entries()) {
@@ -28,7 +27,8 @@ export async function recoverLog(lines: readonly string[], visible: ReadonlySet<
 			unsafe.test(raw) || progress.test(line)) continue;
 		const clue = diagnostic.test(line);
 		const adjacent = diagnostic.test(lines[index - 1]?.trim() ?? "") || diagnostic.test(lines[index + 1]?.trim() ?? "");
-		const shared = [...words(line)].filter(word => terms.has(word)).length;
+		let shared = 0;
+		for (const word of terms(line)) if (queryTerms.has(word)) shared++;
 		const heat = Number(policy.heat[index]) || 0;
 		if (!clue && !adjacent && !shared && heat < 8) continue;
 		candidates.push({ index, relevance: 3 * Number(clue) + Number(adjacent) + Math.min(shared, 3) + heat / 9 });

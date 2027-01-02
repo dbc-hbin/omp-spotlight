@@ -17,13 +17,8 @@ function gapMarkerLine(count: number): string {
 function markerCount(line: string): number | undefined {
 	const match = MARKER.exec(line);
 	if (!match) return undefined;
-	const rawCount = match[1];
-	const unit = match[2];
-	if (rawCount === undefined || unit === undefined) return undefined;
-	const count = Number(rawCount);
-	if (!Number.isSafeInteger(count) || count < 1) return undefined;
-	if ((count === 1) !== (unit === "line")) return undefined;
-	return count;
+	const count = Number(match[1]);
+	return Number.isSafeInteger(count) && (count === 1) === (match[2] === "line") ? count : undefined;
 }
 
 /**
@@ -87,30 +82,15 @@ export function digestLines(original: readonly string[], digest: string): number
 	const footerLine = body.pop() ?? "";
 	const match = FOOTER.exec(footerLine);
 	if (!match) throw new Error("digest has no footer");
-	const rawOmitted = match[1];
-	const unit = match[2];
-	const rawTokens = match[3];
-	if (rawOmitted === undefined || unit === undefined || rawTokens === undefined) {
+	const omitted = Number(match[1]);
+	if (!Number.isSafeInteger(omitted) || (omitted === 1) !== (match[2] === "line") ||
+		!Number.isSafeInteger(Number(match[3])) || (match[5] !== undefined && !Number.isSafeInteger(Number(match[5])))) {
 		throw new Error("digest has a malformed footer");
-	}
-	const omitted = Number(rawOmitted);
-	const tokens = Number(rawTokens);
-	if (!Number.isSafeInteger(omitted) || !Number.isSafeInteger(tokens)) {
-		throw new Error("digest has a malformed footer");
-	}
-	if ((omitted === 1) !== (unit === "line")) throw new Error("digest has a malformed footer");
-	if (match[4] !== undefined) {
-		const rawRegion = match[5];
-		if (rawRegion === undefined || !Number.isSafeInteger(Number(rawRegion))) {
-			throw new Error("digest has a malformed footer");
-		}
 	}
 
 	const n = original.length;
 	const m = body.length;
-	if (m > MAX_MAPPING_CELLS || n > MAX_MAPPING_CELLS || (m + 1) * (n + 1) > MAX_MAPPING_CELLS) {
-		return [];
-	}
+	if ((m + 1) * (n + 1) > MAX_MAPPING_CELLS) return [];
 
 	const stride = n + 1;
 	// back[(o * stride) + i] === 1 iff original line position i can still be reached from state (o, i)

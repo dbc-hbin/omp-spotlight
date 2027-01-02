@@ -27,7 +27,7 @@ function protectedResult(message: Extract<Message, { role: "toolResult" }>) {
 
 /** The training view contains one task and one call per result. Only its result positions
  * are mapped back: user messages, parallel call blocks and assistant prose stay intact. */
-export function prepare(messages: readonly Message[], tokenizer: Tokenizer, target: number) {
+export function prepare(messages: readonly Message[], tokenizer: Tokenizer, target: number, total?: number) {
 	const user = messages.findLast(message => message.role === "user");
 	if (!user) return;
 	const task = typeof user.content === "string" ? user.content :
@@ -77,8 +77,11 @@ export function prepare(messages: readonly Message[], tokenizer: Tokenizer, targ
 		positions.push(index);
 		available += tokenizer.countMessage(message);
 	}
-	const savings = tokenizer.countMessages(messages) - target;
+	const savings = (total ?? tokenizer.countMessages(messages)) - target;
 	if (positions.length < 2 || savings <= 0 || available <= savings) return;
-	const before = entries.reduce((sum, entry) => sum + tokenizer.countMessage(entry.message), 0);
+	const before = entries.reduce(
+		(sum, entry) => sum + (entry.message.role === "toolResult" ? 0 : tokenizer.countMessage(entry.message)),
+		available,
+	);
 	return { entries, positions, task, targetTokens: before - savings };
 }

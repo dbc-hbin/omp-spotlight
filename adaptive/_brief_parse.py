@@ -59,86 +59,39 @@ def _turn(text: str) -> int | None:
     return int(turn.group(1)) if turn else None
 
 
-def _arg_pairs(header: str) -> list[tuple[str, str]]:
-    pairs: list[tuple[str, str]] = []
-    for match in _ARG.finditer(header):
-        value = match.group(2)
-        if value is None:
-            value = match.group(3)
-        if value is None:
-            value = match.group(4)
-        pairs.append((match.group(1).casefold(), value or ""))
-    return pairs
-
-
 def _paths(text: str) -> set[str]:
     return {found.casefold().rstrip(".,;:)]}") for found in _PATH.findall(text)}
 
 
-def _as_int(value: str) -> int | None:
-    found = re.fullmatch(r"\s*(-?\d+)\s*", value)
-    return int(found.group(1)) if found else None
+def _range_extent(header: str) -> tuple[int, int] | None:
+    # Only the outer endpoints matter, including for reversed and overlapping ranges.
+    bounds = []
+    for pattern in (_LINE_RANGE, _RANGE_PAIR, _SELECTOR_RANGE):
+        for match in pattern.finditer(header):
+            bounds.append(int(match[1]))
+            if match[2]:
+                bounds.append(int(match[2]))
 
+    args = {}
+    for match in _ARG.finditer(header):
+        args.setdefault(match[1].casefold(), match[2] or match[3] or match[4] or "")
+    for key in ("range", "line_range", "linerange", "view_range", "viewrange", "lines", "line"):
+        if key in args:
+            bounds.extend(map(int, re.findall(r"\d+", args[key])[:2]))
 
-def _ranges(header: str) -> set[tuple[int, int]]:
-    spans: set[tuple[int, int]] = set()
-    for match in _LINE_RANGE.finditer(header):
-        start = int(match.group(1))
-        end = int(match.group(2)) if match.group(2) else start
-        spans.add((min(start, end), max(start, end)))
-    for match in _RANGE_PAIR.finditer(header):
-        start, end = int(match.group(1)), int(match.group(2))
-        spans.add((min(start, end), max(start, end)))
-    for match in _SELECTOR_RANGE.finditer(header):
-        start = int(match.group(1))
-        end = int(match.group(2)) if match.group(2) else start
-        spans.add((min(start, end), max(start, end)))
+    def first_int(*keys: str) -> int | None:
+        for key in keys:
+            if key in args and (match := re.fullmatch(r"\s*(-?\d+)\s*", args[key])):
+                return int(match[1])
+        return None
 
-    args: dict[str, str] = {}
-    for key, value in _arg_pairs(header):
-        args.setdefault(key, value)
-    for key in (
-        "range",
-        "line_range",
-        "linerange",
-        "view_range",
-        "viewrange",
-        "lines",
-        "line",
-    ):
-        value = args.get(key)
-        if value is None:
-            continue
-        bounds = re.findall(r"\d+", value)
-        if len(bounds) >= 2:
-            start, end = int(bounds[0]), int(bounds[1])
-            spans.add((min(start, end), max(start, end)))
-        elif len(bounds) == 1:
-            line = int(bounds[0])
-            spans.add((line, line))
-
-    start = None
-    for key in ("offset", "start_line", "startline", "from", "line"):
-        value = args.get(key)
-        if value is not None:
-            start = _as_int(value)
-            if start is not None:
-                break
+    start = first_int("offset", "start_line", "startline", "from", "line")
     if start is not None:
-        end = None
-        for key in ("end_line", "endline", "end", "to"):
-            value = args.get(key)
-            if value is not None:
-                end = _as_int(value)
-                if end is not None:
-                    break
+        end = first_int("end_line", "endline", "end", "to")
         if end is None:
-            limit = _as_int(args.get("limit", ""))
-            if limit is not None and limit > 0:
-                end = start + limit - 1
-            else:
-                end = start
+            limit = first_int("limit")
+            end = start + limit - 1 if limit is not None and limit > 0 else start
         if start >= 0 and end >= 0:
-            spans.add((min(start, end), max(start, end)))
+            bounds.extend((start, end))
 
-    return {(a, b) for a, b in spans if b >= a}
+    return (min(bounds), max(bounds)) if bounds else None

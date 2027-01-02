@@ -113,6 +113,25 @@ def capture(scorer, lines, query, gold):
         raise ValueError('Window alignment lost')
 
 
+def train_epoch(params, samples, batch_size, rng, step, optimizer, epoch, norm_message):
+    rng.shuffle(samples)
+    total = 0.
+    for start in range(0, len(samples), batch_size):
+        batch = samples[start:start + batch_size]
+        acc = {k: mx.zeros_like(v) for k, v in params.items()}
+        for sample in batch:
+            value, grads = step(params, sample)
+            acc = {k: v + grads[k] for k, v in acc.items()}
+            mx.eval(acc, value)
+            total += value.item()
+        grads, norm = optim.clip_grad_norm({k: v / len(batch) for k, v in acc.items()}, 1.)
+        if not math.isfinite(norm.item()):
+            raise FloatingPointError(norm_message.format(epoch=epoch, start=start))
+        params = optimizer.apply_gradients(grads, params)
+        mx.eval(params, optimizer.state)
+    return params, total
+
+
 def fit(scorer, samples, directory, rng):
     weights = scorer.head.weights
     frozen = {k: w for k, w in weights.items() if k.startswith('idx_')}
@@ -133,21 +152,8 @@ def fit(scorer, samples, directory, rng):
     step = mx.value_and_grad(loss)
     history = []
     for epoch in range(1, 5):
-        rng.shuffle(samples)
-        total = 0.
-        for start in range(0, len(samples), 16):
-            batch = samples[start:start + 16]
-            grads = {k: mx.zeros_like(v) for k, v in params.items()}
-            for sample in batch:
-                value, gradient = step(params, sample)
-                grads = {k: v + gradient[k] for k, v in grads.items()}
-                mx.eval(grads, value)
-                total += value.item()
-            grads, norm = optim.clip_grad_norm({k: v / len(batch) for k, v in grads.items()}, 1.)
-            if not math.isfinite(norm.item()):
-                raise FloatingPointError('Nonfinite head gradient')
-            params = optimizer.apply_gradients(grads, params)
-            mx.eval(params, optimizer.state)
+        params, total = train_epoch(params, samples, 16, rng, step, optimizer, epoch,
+                                    'Nonfinite head gradient')
         delta = {k: mx.linalg.norm(v - original[k]).item() for k, v in params.items()}
         path = directory / f'medium-{epoch}.safetensors'
         mx.save_safetensors(str(path), params, metadata={'revision': REVISION, 'model': DEFAULT})

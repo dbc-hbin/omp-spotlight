@@ -14,33 +14,11 @@ from burst_model import Model
 from joint_readout import Domain, Factors, ProjectionError, compose, correct
 from model import DEFAULT, REVISION
 from native_head import Head
-from ranking import LINE_PROBE, WINDOW_TOKENS, readout_profile
+from ranking import LINE_PROBE, WINDOW_TOKENS, document_key, readout_profile, token_windows
 
 ROOT = Path(model.__file__).resolve().parent
 PREFIX = "\n\n---\nFind all lines relevant to the following query:\n"
 SUFFIX = "\nRelevant lines:"
-
-
-def document_key(items: list[str]) -> bytes:
-    """Preserve item boundaries even when strings contain embedded newlines."""
-    h = hashlib.blake2b(digest_size=32)
-    for item in items:
-        data = item.encode()
-        h.update(len(data).to_bytes(8, "little"))
-        h.update(data)
-    return h.digest()
-
-
-def token_windows(rows: list[list[int]], limit: int):
-    """Keep complete lines together and cap an oversized line at one window."""
-    start = 0
-    while start < len(rows):
-        end, size = start, 0
-        while end < len(rows) and size + min(len(rows[end]), limit) <= limit:
-            size += min(len(rows[end]), limit)
-            end += 1
-        yield end, size, [row[:limit] for row in rows[start:end]]
-        start = end
 
 
 def adapters(name: str, head_hash: str):

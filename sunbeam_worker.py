@@ -14,6 +14,11 @@ from typing import Final
 IDLE_SECONDS: Final = 60
 # Leave about 4.4 MB for reply serialization below the 161.7 MB footprint target.
 QUEUE_RELEASE_BYTES: Final = 150 * 1024**2
+_MEDIUM_FILES: Final = (
+    Path(__file__).with_name("spotlight_medium.safetensors"),
+    Path(__file__).with_name("spotlight_backbone.safetensors"),
+    Path(__file__).with_name("spotlight_multifile.safetensors"),
+)
 
 
 def _queue_reclaimer() -> Callable[[], None]:
@@ -42,21 +47,16 @@ def _queue_reclaimer() -> Callable[[], None]:
     return reclaim
 
 
-def _adapters(scorer, head_path: Path, filename: str):
+def _adapters(path: Path, head_digest: str, shapes):
     """Load only the query-side projections trained with this exact Medium readout."""
-    import hashlib
-
     import mlx.core as mx
 
     from model import DEFAULT, REVISION
-    from sunbeam_mlx import adapter_shapes
 
-    path = head_path.with_name(filename)
     weights, meta = mx.load(str(path), return_metadata=True)
     if (meta.get("model") != DEFAULT or meta.get("revision") != REVISION
-            or meta.get("head_sha256") != hashlib.sha256(head_path.read_bytes()).hexdigest()):
+            or meta.get("head_sha256") != head_digest):
         raise ValueError("Spotlight LoRA does not match the backbone and readout")
-    shapes = adapter_shapes(scorer.model)
     if weights.keys() != shapes.keys() or any(
         v.shape != shapes[k] or v.dtype != mx.float32 for k, v in weights.items()
     ):
@@ -66,53 +66,61 @@ def _adapters(scorer, head_path: Path, filename: str):
     return weights
 
 
-def _ranking_score(scorer, choice: str) -> Callable:
-    """Share the quantized backbone, tokenizer and document cache across readouts."""
-    from model import DEFAULT, REVISION
-
-    if choice != DEFAULT:
-        return scorer.score
+def _medium_profiles(scorer, *, recall=False):
+    """Load and validate the Medium readout and both adapters together."""
+    import hashlib
 
     import mlx.core as mx
 
-    from ranking import readout_profile
+    from model import DEFAULT, REVISION
+    from sunbeam_mlx import adapter_shapes
     from sunbeam_readout import ReadoutHead
 
-    path = Path(__file__).with_name("spotlight_medium.safetensors")
+    path, backbone, multifile = _MEDIUM_FILES
     learned, meta = mx.load(str(path), return_metadata=True)
     original = scorer.head.weights
-    if meta.get("revision") != REVISION or meta.get("model") != choice:
+    if meta.get("revision") != REVISION or meta.get("model") != DEFAULT:
         raise ValueError("Spotlight readout does not match the backbone")
     if learned.keys() != {k for k in original if not k.startswith("idx_")} or any(
         v.shape != original[k].shape or v.dtype != mx.float32 for k, v in learned.items()
     ):
         raise ValueError("Invalid Spotlight readout parameters")
 
-    profiles = {"base": scorer.score}
-    search = _adapters(scorer, path, "spotlight_multifile.safetensors")
-    for name, strength in (("text", 1.0), ("search", 0.5), ("quantity", 0.0)):
-        # Blend once at startup, never by running two inferences per request.
-        branch = copy(scorer)
-        if strength:
-            params = learned if strength == 1 else {
-                k: original[k] + strength * (v - original[k]) for k, v in learned.items()
-            }
-            branch.head = ReadoutHead({**original, **params})
-        if name == "text":
-            branch.adapters = _adapters(branch, path, "spotlight_backbone.safetensors")
-        else:
-            if name == "search":
-                profiles["single"] = copy(branch).score
-            # One adapter shared by both file-ranking heads. Only scale B;
-            # the document prefix and the generic line ranker are unchanged.
-            gain = 0.5 if name == "quantity" else 0.25
-            branch.adapters = {k: v * gain if k.endswith(".b") else v for k, v in search.items()}
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    shapes = adapter_shapes(scorer.model)
+    search = _adapters(multifile, digest, shapes)
+    text = copy(scorer)
+    text.head = ReadoutHead({**original, **learned})
+    text.adapters = _adapters(backbone, digest, shapes)
+    mx.eval(text.head.weights, text.adapters)
+    profiles = {"base": scorer, "text": text}
+    # Recall always supplies nonempty task context and a single LINE_PROBE.
+    if recall:
+        return profiles
+
+    single = copy(scorer)
+    mixed = {k: original[k] + 0.5 * (v - original[k]) for k, v in learned.items()}
+    single.head = ReadoutHead({**original, **mixed})
+    profiles["single"] = single
+    for name, base, gain in (("search", single, 0.25), ("quantity", scorer, 0.5)):
+        branch = copy(base)
+        branch.adapters = {k: v * gain if k.endswith(".b") else v for k, v in search.items()}
         mx.eval(branch.head.weights, branch.adapters)
-        profiles[name] = branch.score
+        profiles[name] = branch
+    return profiles
+
+
+def _ranking_score(scorer, choice: str) -> Callable:
+    from model import DEFAULT
+    from ranking import readout_profile
+
+    if choice != DEFAULT:
+        return scorer.score
+    profiles = _medium_profiles(scorer)
 
     def score(items, probes, context, deadline):
-        rank = profiles[readout_profile(items, probes, context)]
-        scores, tokens = rank(items, probes, context or "", deadline)
+        profile = profiles[readout_profile(items, probes, context)]
+        scores, tokens = profile.score(items, probes, context or "", deadline)
         if (probes == ["The source file that implements this is `"] and context
                 and context.endswith("\nCommand: git ls-files")):
             from sunbeam_files import rerank_files

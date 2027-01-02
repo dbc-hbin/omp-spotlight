@@ -18,6 +18,10 @@ def smooth(v: np.ndarray, radius: int) -> np.ndarray:
     return np.convolve(a, np.ones(2 * radius + 1) / (2 * radius + 1), mode="valid")
 
 
+def view_bytes(steps: list[dict]) -> int:
+    return sum(len(s["text"].encode()) for s in steps if s["command"].startswith("view "))
+
+
 def rank(
     steps: list[dict],
     members: list[list[int]],
@@ -26,6 +30,8 @@ def rank(
     kept: list[list[int]],
     original: list[list[float]],
     budget: float,
+    *,
+    size: int | None = None,
 ) -> list[list[float]]:
     """Compute only the peer arm of region line priorities."""
     ids = {j: i for i, row in enumerate(members) for j in row}
@@ -39,14 +45,7 @@ def rank(
     n = len(steps)
     # If even the uncompressed views fit a small fraction of the token
     # envelope, do not trade their source lines for repeated log headers.
-    light = (
-        sum(
-            len(s["text"].encode())
-            for s in steps
-            if s["command"].startswith("view ")
-        )
-        <= budget * 1.5
-    )
+    light = (view_bytes(steps) if size is None else size) <= budget * 1.5
     baseline = pos(np.maximum(original[0], 0.72 * np.asarray(original[1])))
     peer_lines: list[list[float]] = []
     for j, (step, x) in enumerate(zip(steps, features, strict=True)):
@@ -159,6 +158,8 @@ class Regions:
         plan: dict,
         scores: list[list[float]],
         features: list[np.ndarray],
+        *,
+        size: int | None = None,
     ) -> list[list[float]]:
         """Return per-step peer line priorities rounded to 4 decimals."""
         v = self.logits(**plan["request"], prior=scores)
@@ -170,4 +171,5 @@ class Regions:
             plan["kept"],
             scores,
             plan["target"],
+            size=size,
         )

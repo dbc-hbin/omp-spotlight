@@ -17,7 +17,7 @@ _STOP: Final = frozenset(
 )
 
 # Software terms: only expand query words, never match aliases transitively.
-_GROUPS: Final = (
+_GROUPS: Final = tuple(group.split() for group in (
     "config configuration setting option 설정 구성",
     "server handler request listener 서버 요청 수신",
     "client remote endpoint 클라이언트 원격",
@@ -89,7 +89,7 @@ _GROUPS: Final = (
     "process lifecycle terminate shutdown stop exit 종료 중지",
     "warp wavefront subgroup wave32 wave64 워프 웨이브프런트 서브그룹",
     "tile tiled tiling fragment 타일 조각화",
-)
+))
 
 
 def _words(text: str) -> set[str]:
@@ -104,8 +104,7 @@ def _words(text: str) -> set[str]:
 def _aliases(query: str, terms: set[str]) -> set[str]:
     """Allow Hangul nouns with attached particles."""
     result: set[str] = set()
-    for group in _GROUPS:
-        words = group.split()
+    for words in _GROUPS:
         if any(word in terms or (not word.isascii() and word in query) for word in words):
             result.update(words)
     # Matrix instructions are narrower than linear algebra. Require a second
@@ -115,10 +114,11 @@ def _aliases(query: str, terms: set[str]) -> set[str]:
     return result - terms
 
 
-def _path_terms(path: str) -> set[str]:
-    """Include directories but not the final file extension."""
+def _path_terms(path: str) -> tuple[set[str], set[str]]:
+    """Keep the stem separately for filename-only evidence."""
     folder, _, name = path.rpartition("/")
-    return _words(folder) | _words(name.rsplit(".", 1)[0])
+    stem = _words(name.rsplit(".", 1)[0])
+    return _words(folder) | stem, stem
 
 
 def _key(text: str) -> str:
@@ -173,14 +173,14 @@ def _evidence(paths: list[str], query: str, prior: list[float]):
     terms = _words(query)
     related = _aliases(query, terms)
     parts = [_path_terms(path) for path in paths]
-    counts = Counter(word for path in parts for word in path)
+    counts = Counter(word for words, _ in parts for word in words)
     rarity = {w: math.log((len(paths) + 1) / (n + 1)) for w, n in counts.items()}
     translate = not re.search("[a-zA-Z]", query) and bool(related)
     identifiers = _identifiers(paths, query)
     for i, p in enumerate(prior):
-        words = parts[i]
-        stem = _path_terms(paths[i].rpartition("/")[2])
+        words, stem = parts[i]
         direct, aliases = words & terms, words & related
+        matched = stem & related
         exact = math.fsum(rarity[w] for w in direct)
         semantic = math.fsum(rarity[w] for w in aliases)
         width = max(1, len(words))
@@ -188,19 +188,18 @@ def _evidence(paths: list[str], query: str, prior: list[float]):
             1.1433774 * math.log((p + 1e-9) / (1 - p + 1e-9))
             + 0.3938831 * exact + 0.2595429 * semantic
             + 0.2598924 * len(direct) + 0.2009987 * len(aliases)
-            + 0.0041203 * len(stem & terms) - 0.1046176 * len(stem & related)
+            + 0.0041203 * len(stem & terms) - 0.1046176 * len(matched)
             + (0.0833337 * len(direct) + 0.1175390 * len(aliases)) / width
         )
         # Without a Latin identifier there can be no exact match in an English tree.
         score += identifiers[i] + (0.35 * semantic if translate else 0)
         # An unqualified module is stronger than a platform-specific variant
         # when the same concept occurs in both and the query names no platform.
-        matched = stem & related
         specific = len(matched) >= 2 and all(counts[w] == 1 for w in matched) and not any(
-            len(matched.intersection(group.split())) > 1 for group in _GROUPS
+            len(matched.intersection(group)) > 1 for group in _GROUPS
         )
         general = "/" not in paths[i] and not direct and any(
-            counts[w] == 2 and any("/" in path and w in part for path, part in zip(paths, parts, strict=True))
+            counts[w] == 2 and any("/" in path and w in part for path, (part, _) in zip(paths, parts, strict=True))
             for w in matched
         )
         yield score, len(direct) + int(identifiers[i] > 0), len(aliases), specific, general, translate and matched == words

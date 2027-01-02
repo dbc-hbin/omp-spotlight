@@ -10,20 +10,16 @@ const weights = [
 	-0.03725238889455795, -0.18535573780536652,
 ] as const;
 
-function terms(text: string) {
+export function terms(text: string) {
 	return new Set(text.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu));
 }
 
 // Compare both sides of the actual cut, not just the amount of repetition.
-function evidence(lines: readonly string[], visible: ReadonlySet<number>, query: string) {
-	const question = terms(query.slice(0, 700));
+function evidence(lines: readonly string[], visible: ReadonlySet<number>, question: ReadonlySet<string>) {
 	const forms = lines.map(line => line.trim().replace(/\d+/g, "#"));
 	const frequency = new Map<string, number>();
 	for (const form of forms) frequency.set(form, (frequency.get(form) ?? 0) + 1);
 	const seen = new Set<string>();
-	for (const i of visible) {
-		for (const word of terms(lines[i])) if (question.has(word)) seen.add(word);
-	}
 	const missing = new Set<string>();
 	let gaps = 0;
 	let longest = 0;
@@ -48,7 +44,8 @@ function evidence(lines: readonly string[], visible: ReadonlySet<number>, query:
 			for (const word of words) {
 				if (!question.has(word)) continue;
 				matches++;
-				if (!seen.has(word)) missing.add(word);
+				if (shown) seen.add(word);
+				else if (!seen.has(word)) missing.add(word);
 			}
 			if (matches) hits++;
 			best = Math.max(best, matches / Math.sqrt(Math.max(1, words.size)));
@@ -60,6 +57,8 @@ function evidence(lines: readonly string[], visible: ReadonlySet<number>, query:
 		return [Math.log1p(count), Math.log1p(chars), unique / Math.max(1, count), Math.log1p(hits), best,
 			Math.log1p(diagnostics), Math.log1p(locations), Math.log1p(assertions), Math.log1p(progress)] as const;
 	}
+	const visibleFeatures = summarize(true);
+	const omittedFeatures = summarize(false);
 	for (let i = 0; i < lines.length; i++) {
 		if (visible.has(i)) run = 0;
 		else {
@@ -67,15 +66,16 @@ function evidence(lines: readonly string[], visible: ReadonlySet<number>, query:
 			longest = Math.max(longest, ++run);
 		}
 	}
-	return [1, ...summarize(false), ...summarize(true), visible.size / Math.max(1, lines.length),
+	return [1, ...omittedFeatures, ...visibleFeatures, visible.size / Math.max(1, lines.length),
 		Math.log1p(gaps), Math.log1p(longest), Number(visible.has(0)), Math.log1p(missing.size),
 		Math.log1p(seen.size), Math.log1p(question.size)] as const;
 }
 
 /** Estimated risk of at least one labeled line outside the zero-based visible set. */
-export function omissionRisk(lines: readonly string[], visible: ReadonlySet<number>, query: string): number {
+export function omissionRisk(lines: readonly string[], visible: ReadonlySet<number>, query: string | ReadonlySet<string>): number {
 	if (visible.size === lines.length) return 0;
-	const features = evidence(lines, visible, query) satisfies { readonly length: typeof weights.length };
+	const question = typeof query === "string" ? terms(query.slice(0, 700)) : query;
+	const features = evidence(lines, visible, question) satisfies { readonly length: typeof weights.length };
 	const logit = features.reduce<number>((sum, value, i) => sum + weights[i] * value, 0);
 	return 1 / (1 + Math.exp(-logit));
 }

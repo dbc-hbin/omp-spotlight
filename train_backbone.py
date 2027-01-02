@@ -19,7 +19,7 @@ from model import DEFAULT, REVISION, fetch
 from ranking import LINE_PROBE, context_of, readout_profile
 from sunbeam_mlx import LORA_LAYERS, LORA_RANK, SunbeamScorer, adapter_shapes, configure_runtime
 from sunbeam_readout import LineLayout, Readout, ReadoutHead, pool_lines
-from train_spotlight import MODULES, source_facts
+from train_spotlight import MODULES, source_facts, train_epoch
 
 SEED = 823
 HEAD = Path(__file__).with_name('spotlight_medium.safetensors')
@@ -146,21 +146,8 @@ def optimize(initial, samples, rng, directory, objective, name, batch_size):
     step = mx.value_and_grad(objective)
     history = []
     for epoch in range(1, 4):
-        total = 0.
-        rng.shuffle(samples)
-        for start in range(0, len(samples), batch_size):
-            chunk = samples[start:start + batch_size]
-            acc = {k: mx.zeros_like(v) for k, v in params.items()}
-            for sample in chunk:
-                loss, grads = step(params, sample)
-                acc = {k: v + grads[k] for k, v in acc.items()}
-                mx.eval(loss, acc)
-                total += loss.item()
-            grads, norm = optim.clip_grad_norm({k: v / len(chunk) for k, v in acc.items()}, 1.)
-            if not math.isfinite(norm.item()):
-                raise FloatingPointError(f'Non-finite LoRA gradient at {epoch}:{start}')
-            params = optimizer.apply_gradients(grads, params)
-            mx.eval(params, optimizer.state)
+        params, total = train_epoch(params, samples, batch_size, rng, step, optimizer, epoch,
+                                    'Non-finite LoRA gradient at {epoch}:{start}')
         delta = {k: mx.linalg.norm(v - initial[k]).item() for k, v in params.items()}
         if not all(0 < d < math.inf for d in delta.values()):
             raise FloatingPointError('Inactive or nonfinite backbone adapter')
@@ -171,6 +158,11 @@ def optimize(initial, samples, rng, directory, objective, name, batch_size):
                         'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
         print('epoch', epoch, 'loss', history[-1]['loss'], 'changed', len(delta), flush=True)
     return history
+
+
+def midpoint_head(scorer, tuned):
+    base = scorer.head.weights
+    return ReadoutHead({**base, **{k: base[k] + 0.5 * (v - base[k]) for k, v in tuned.items()}})
 
 
 def main():
@@ -185,7 +177,7 @@ def main():
     original = scorer.head.weights
     learned = mx.load(str(HEAD))
     text = ReadoutHead({**original, **learned})
-    search = ReadoutHead({**original, **{k: original[k] + 0.5 * (v - original[k]) for k, v in learned.items()}})
+    search = midpoint_head(scorer, learned)
     samples, counts = [], {}
     digest = hashlib.sha256()
     start = time.monotonic()

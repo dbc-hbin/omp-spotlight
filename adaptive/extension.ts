@@ -13,24 +13,26 @@ type Result = Extract<Message, { role: "toolResult" }>;
 type Changes = ReadonlyMap<number, Result["content"]>;
 type Projection = { readonly changes: Changes; readonly cost: number };
 
-function apply(messages: readonly Message[], changes: Changes): Message[] {
+function apply(messages: readonly Message[], changes: Changes, mode: "measure" | "deliver"): Message[] {
 	return messages.map((message, i) => {
 		const content = changes.get(i);
-		// Never cache an OMP message, its provenance, or mutable blocks shared with another hook.
-		return content && message.role === "toolResult" ? { ...message, content: structuredClone(content) } : message;
+		if (!content || message.role !== "toolResult") return message;
+		// The tokenizer only reads the blocks. Other hooks must not share cached content.
+		return { ...message, content: mode === "measure" ? content : structuredClone(content) };
 	});
 }
 
 interface Request {
 	readonly target: number;
 	readonly tokenizer: core.Tokenizer;
+	readonly total: number;
 	readonly modelDir?: string;
 	readonly signal: AbortSignal;
 }
 
 async function project(messages: readonly Message[], request: Request): Promise<Projection | undefined> {
-	const { tokenizer, target, signal, modelDir } = request;
-	const input = prepare(messages, tokenizer, target);
+	const { tokenizer, target, total, signal, modelDir } = request;
+	const input = prepare(messages, tokenizer, target, total);
 	if (!input) return;
 	const { entries: original, positions, targetTokens, task } = input;
 	const entries = structuredClone(original);
@@ -49,9 +51,9 @@ async function project(messages: readonly Message[], request: Request): Promise<
 		if (result.role !== "toolResult" || result.compactedAt === undefined) continue;
 		changes.set(position, restored?.get(result.toolCallId) ?? result.content);
 	}
-	const cost = tokenizer.countMessages(apply(messages, changes));
-	if (!changes.size || cost > target) return;
-	return { changes, cost };
+	if (!changes.size) return;
+	const cost = tokenizer.countMessages(apply(messages, changes, "measure"));
+	if (cost <= target) return { changes, cost };
 }
 
 interface Pending {
@@ -113,7 +115,7 @@ export default function adaptive(pi: ExtensionAPI) {
 				const cost = previous.cost + tokenizer.countMessages(messages.slice(prior.length));
 				if (cost <= target) {
 					status = `Cached: ${before} to ${cost} tokens`;
-					return { messages: apply(messages, previous.changes) };
+					return { messages: apply(messages, previous.changes, "deliver") };
 				}
 			}
 			reset();
@@ -121,7 +123,7 @@ export default function adaptive(pi: ExtensionAPI) {
 			const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
 			const pending: Pending = {
 				scope, length: messages.length, digest: fingerprint(messages), controller,
-				result: project(messages, { target, tokenizer, modelDir, signal }),
+				result: project(messages, { target, tokenizer, total: before, modelDir, signal }),
 			};
 			cached = pending;
 			owner = pending;
@@ -129,7 +131,7 @@ export default function adaptive(pi: ExtensionAPI) {
 			if (cached !== pending) return;
 			if (!result || !current()) return reset();
 			status = `Projected: ${before} to ${result.cost} tokens`;
-			return { messages: apply(messages, result.changes) };
+			return { messages: apply(messages, result.changes, "deliver") };
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			if (owner !== cached) return;

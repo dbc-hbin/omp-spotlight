@@ -1,8 +1,10 @@
 import { progressTable } from "./progress-table";
 
+export type WindowFormat = (positions: ReadonlySet<number>, pairs?: ReadonlyMap<number, string>) => string;
+
 // A reference always names earlier, already included source lines (one-based).
 // Never refer through a gap or to an artifact the model would have to open.
-export function windowFormat(lines: readonly string[], status: string, url: string) {
+export function windowFormat(lines: readonly string[], status: string, url: string): WindowFormat | undefined {
 	if (lines.some(line => /^(?:…\d+…?$|↺\d|\[prepend to next |\[.*→%\d+\]$|"_ "×\d+$|E   \[index,left,right\])|::test_\{|×\d+(?:[,}]|$)/.test(line))) return;
 	const prior = new Map<string, number[]>();
 	const matches = lines.map((line, i) => {

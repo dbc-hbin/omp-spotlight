@@ -60,11 +60,13 @@ export function allocate(
 		throw new RangeError("priorities must have one score row per result");
 	}
 
+	const positions = new Map<SessionMessageEntry, number>();
+	for (const [i, entry] of results.entries()) if (!positions.has(entry)) positions.set(entry, i);
 	const docs: Doc[] = [];
 	for (const region of regions) {
 		if (region.kind !== "toolResult" || region.isError) continue;
-		const step = results.indexOf(region.entry);
-		if (step < 0) throw new RangeError("region entry is not listed in results");
+		const step = positions.get(region.entry);
+		if (step === undefined) throw new RangeError("region entry is not listed in results");
 		const scores = priorities[step];
 		const lines = region.originalText.split("\n");
 		if (
@@ -93,22 +95,18 @@ export function allocate(
 		.sort((a, b) => b.s - a.s || b.d - a.d || a.i - b.i);
 	for (const [k, entry] of ranking.entries()) docs[entry.d].rank[entry.i] = k;
 
-	function choose(n: number): PackingPlan {
-		const items: ProgressiveShakeItem[] = [];
+	function choose(n: number) {
+		const items: { region: ToolRegion; replacement: string; score: number }[] = [];
 		let cost = before;
 		for (const doc of docs) {
 			const { lines, region, message, full, rank } = doc;
-			const take: number[] = [];
+			const merged: number[] = [];
 			let minRank = Number.POSITIVE_INFINITY;
 			for (let i = 0; i < rank.length; i++) {
 				const r = rank[i];
 				if (r < minRank) minRank = r;
-				if (r < n) take.push(i);
-			}
-			if (take.length === lines.length) continue;
-			// One or two very short lines can cost less than the gap they would replace.
-			const merged: number[] = [];
-			for (const i of take) {
+				if (r >= n) continue;
+				// Short lines can cost less than the gap they would replace.
 				const start = (merged.at(-1) ?? -1) + 1;
 				if (i > start && i - start <= 3 && lines.slice(start, i).join("\n").length <= 16) {
 					for (let k = start; k < i; k++) merged.push(k);
@@ -120,16 +118,8 @@ export function allocate(
 			const replacement = render(lines, merged, region.tokens, footer, regionNumber, artifactId);
 			const actual = tokenizer.countMessage({ ...message, content: [{ type: "text", text: replacement }] });
 			if (actual >= full) continue;
-			const replacementTokens = tokenizer.countTokens(replacement);
 			cost -= full - actual;
-			items.push({
-				region,
-				level: "compact",
-				replacement,
-				replacementTokens,
-				regionNumber,
-				score: 1 - minRank / ranking.length,
-			});
+			items.push({ region, replacement, score: 1 - minRank / ranking.length });
 		}
 		return { cost, items };
 	}
@@ -137,11 +127,20 @@ export function allocate(
 	// Search for a feasible prefix without assuming token counts are additive across gaps.
 	let low = 0;
 	let high = ranking.length;
-	if (choose(low).cost > cap) return null;
+	let plan = choose(low);
+	if (plan.cost > cap) return null;
 	while (low + 1 < high) {
 		const mid = low + Math.floor((high - low) / 2);
-		if (choose(mid).cost <= cap) low = mid;
-		else high = mid;
+		const candidate = choose(mid);
+		if (candidate.cost <= cap) {
+			low = mid;
+			plan = candidate;
+		} else high = mid;
 	}
-	return choose(low);
+	// Only the winning plan needs token counts without message framing.
+	const items = plan.items.map<ProgressiveShakeItem>(({ region, replacement, score }, i) => ({
+		region, level: "compact", replacement, replacementTokens: tokenizer.countTokens(replacement),
+		regionNumber: i + 1, score,
+	}));
+	return { cost: plan.cost, items };
 }

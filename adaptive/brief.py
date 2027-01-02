@@ -2,8 +2,9 @@
 
 import math
 import re
+from collections import Counter
 
-from ._brief_parse import _header, _paths, _ranges, _turn
+from ._brief_parse import _header, _paths, _range_extent, _turn
 from .evidence import InvalidEvidence
 
 _READ = re.compile(r"\b(?:read|view|open|cat|head|tail|show)\b", re.IGNORECASE)
@@ -29,12 +30,6 @@ _NAV = re.compile(
 _SPACE = re.compile(r"\s+")
 
 
-def _extent(spans: set[tuple[int, int]]) -> tuple[int, int] | None:
-    if not spans:
-        return None
-    return min(a for a, _ in spans), max(b for _, b in spans)
-
-
 def _overlap(
     a: tuple[int, int] | None, b: tuple[int, int] | None
 ) -> float:
@@ -54,12 +49,7 @@ def _proximity(
 ) -> float:
     if a is None or b is None:
         return 0.0
-    if a[1] < b[0]:
-        gap = b[0] - a[1]
-    elif b[1] < a[0]:
-        gap = a[0] - b[1]
-    else:
-        gap = 0
+    gap = max(0, b[0] - a[1], a[0] - b[1])
     return 1.0 / (1.0 + gap / 50.0)
 
 
@@ -70,6 +60,15 @@ def _near_turns(a: int | None, b: int | None) -> bool:
 def _clip01(value: float) -> float:
     if not math.isfinite(value):
         return 0.0
+    return max(0.0, min(1.0, value))
+
+
+def _score(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidEvidence("scores must be numeric")
+    value = float(value)
+    if not math.isfinite(value):
+        raise InvalidEvidence("scores must be finite")
     return max(0.0, min(1.0, value))
 
 
@@ -115,100 +114,57 @@ def signals(
         return []
     if not isinstance(scores, list) or not scores:
         raise InvalidEvidence("scores must contain at least one row")
-    clean_scores: list[list[float]] = []
+    clean_scores = []
     for row in scores:
         if not isinstance(row, list) or len(row) != n:
             raise InvalidEvidence("score rows must align with items")
-        values: list[float] = []
-        for value in row:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise InvalidEvidence("scores must be numeric")
-            value = float(value)
-            if not math.isfinite(value):
-                raise InvalidEvidence("scores must be finite")
-            values.append(_clip01(value))
-        clean_scores.append(values)
+        clean_scores.append([_score(value) for value in row])
 
     texts = [_SPACE.sub(" ", item).strip() for item in items]
     headers = [_header(text) for text in texts]
     turns = [_turn(text) for text in texts]
     paths = [_paths(header) for header in headers]
-    range_sets = [_ranges(header) for header in headers]
-    spans = [_extent(spans) for spans in range_sets]
-    has_range = [bool(spans) for spans in range_sets]
-
-    read = [bool(_READ.search(header)) for header in headers]
-    edit = [bool(_EDIT.search(header)) for header in headers]
-    search = [bool(_SEARCH.search(header)) for header in headers]
-    rerun = [bool(_RERUN.search(header)) for header in headers]
-    navigation = [bool(_NAV.search(header)) for header in headers]
+    spans = [_range_extent(header) for header in headers]
 
     request = " ".join([context, *probes])
     request_paths = _paths(request)
     context_paths = _paths(context)
-    request_span = _extent(_ranges(request))
+    request_span = _range_extent(request)
     focus = request_paths or context_paths
     request_navigation = bool(_NAV.search(request))
 
-    frequency: dict[str, int] = {}
-    for bag in paths:
-        for path in bag:
-            frequency[path] = frequency.get(path, 0) + 1
-
-    def affinity(a: set[str], b: set[str]) -> float:
-        return len(a & b) / max(1, len(a | b))
-
+    frequency = Counter(path for bag in paths for path in bag)
     result: list[list[float]] = []
-    for i in range(n):
+    for i, header in enumerate(headers):
         own_paths = paths[i]
         own_span = spans[i]
         own_turn = turns[i]
         view_known = bool(own_paths or own_span)
+        view_tool = bool(_READ.search(header) or _EDIT.search(header) or _SEARCH.search(header))
         query_path = bool(own_paths & request_paths)
         context_path = bool(own_paths & context_paths)
         focused = bool(own_paths & focus)
         repeats = max((frequency[p] for p in own_paths), default=0)
-        seen_before = any(own_paths & paths[j] for j in range(i))
-        seen_after = any(own_paths & paths[j] for j in range(i + 1, n))
-        adjacent = [j for j in (i - 1, i + 1) if 0 <= j < n]
-        adjacent_same = any(own_paths & paths[j] for j in adjacent)
-        nearby = [
-            j
-            for j in range(n)
-            if j != i and _near_turns(own_turn, turns[j])
-        ]
-        nearby_same = any(own_paths & paths[j] for j in nearby)
-        nearby_overlap = max(
-            [
-                _overlap(own_span, spans[j])
-                for j in nearby
-                if own_paths & paths[j]
-            ]
-            or [0.0]
-        )
-        best_affinity = max(
-            [affinity(own_paths, paths[j]) for j in range(n) if j != i]
-            or [0.0]
-        )
-        adjacent_affinity = max(
-            [affinity(own_paths, paths[j]) for j in adjacent] or [0.0]
-        )
-        nav_known = bool(own_paths or own_span)
-        reference_only = bool(own_paths) and not (
-            read[i] or edit[i] or search[i]
-        )
-        revisit = bool(
-            rerun[i]
-            or (seen_before and (read[i] or search[i] or edit[i]))
-        )
-
+        seen_before = seen_after = nearby_same = False
+        nearby_overlap = best_affinity = adjacent_affinity = 0.0
+        for j, other in enumerate(paths):
+            if j == i or not (shared := len(own_paths & other)):
+                continue
+            seen_before |= j < i
+            seen_after |= j > i
+            affinity = shared / (len(own_paths) + len(other) - shared)
+            best_affinity = max(best_affinity, affinity)
+            if abs(i - j) == 1:
+                adjacent_affinity = max(adjacent_affinity, affinity)
+            if _near_turns(own_turn, turns[j]):
+                nearby_same = True
+                nearby_overlap = max(nearby_overlap, _overlap(own_span, spans[j]))
+        reference_only = bool(own_paths) and not view_tool
+        revisit = bool(_RERUN.search(header)) or (seen_before and view_tool)
         prior = [row[i] for row in clean_scores]
-        prior_mean = sum(prior) / len(prior)
-        focus_strength = prior_mean if focused else 0.0
-        contrast = (max(prior) - min(prior)) if query_path else 0.0
 
         features = [
-            float(has_range[i]),
+            float(own_span is not None),
             min(1.0, (own_span[1] - own_span[0] + 1) / 200.0)
             if own_span is not None
             else 0.0,
@@ -219,17 +175,17 @@ def signals(
             min(1.0, max(0, repeats - 1) / 4.0),
             float(seen_before),
             float(seen_after),
-            float(adjacent_same),
+            float(adjacent_affinity > 0),
             float(nearby_same),
             best_affinity,
             adjacent_affinity,
             nearby_overlap,
-            float((navigation[i] or request_navigation) and nav_known),
+            float(view_known and (request_navigation or bool(_NAV.search(header)))),
             float(reference_only),
             float(revisit and view_known),
-            float((read[i] or edit[i] or search[i]) and focused),
-            _clip01(focus_strength),
-            _clip01(contrast),
+            float(view_tool and focused),
+            sum(prior) / len(prior) if focused else 0.0,
+            max(prior) - min(prior) if query_path else 0.0,
         ]
         result.append([_clip01(value) for value in features])
     return result

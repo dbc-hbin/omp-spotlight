@@ -1,4 +1,4 @@
-import { windowFormat } from "./window-format";
+import type { WindowFormat } from "./window-format";
 
 const banner = /^={3,} [^=]+ ={3,}$/;
 const aggregate = /^[^\s\d].{0,120}?\s{2,}[+-]?\d+\.\d+(?:\s+[+-]?\d+\.\d+)+\s*$/;
@@ -6,7 +6,7 @@ const interval = /^-?\d+(?:\.\d+)?(?:\+|--?\d+(?:\.\d+)?)\s+\d+\s*$/;
 
 // Never leave an aggregate without its column titles or a package list without
 // its result. Ignore progress-only downloads and raw observations, not errors.
-export function reportBlocks(lines: readonly string[], visible: ReadonlySet<number>, status: string, url: string,
+export function reportBlocks(lines: readonly string[], visible: ReadonlySet<number>, format: WindowFormat | undefined,
 	fits: (s: string) => boolean) {
 	const install = lines.findIndex(line => /^Installing collected packages: [\w.+-]+(?:, [\w.+-]+)*$/.test(line));
 	const keep = new Set<number>();
@@ -51,7 +51,6 @@ export function reportBlocks(lines: readonly string[], visible: ReadonlySet<numb
 	for (const [i, line] of lines.entries()) {
 		if (/^(?:ERROR|WARNING:|Failed |\S+(?:Error|Exception):|\[Command finished)/.test(line)) keep.add(i);
 	}
-	const format = windowFormat(lines, status, url);
 	if (!format) return;
 	if (contextEnd > 0) {
 		const context = new Set(keep);

@@ -30,6 +30,8 @@ function coherent(ranked: readonly Candidate[]) {
 const common = new Set("and are can for from have into not that the this was what when where which with how please true false null return code file line function class import def self then only here show currently should there 이런 지금 해당 어떻게 알려줘 그대로 이전 다시 그럼".split(" "));
 const terms = (s: string) => s.toLowerCase().match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? [];
 
+type Panel = NonNullable<ReturnType<typeof shortlist>>;
+
 // Score only current-branch omissions. Common words in repetitive logs must not crowd out identifiers.
 function shortlist(query: string, docs: readonly Source[]) {
 	const keys = new Set(terms(query).filter(word => word.length >= (/[가-힣]/.test(word) ? 2 : 3) && !common.has(word)));
@@ -42,9 +44,11 @@ function shortlist(query: string, docs: readonly Source[]) {
 	}));
 	if (!frequency.size) return;
 	const scores = spanScores(query, docs);
+	const shown = new Map<Source, ReadonlySet<string>>();
 	const options: Candidate[] = [];
 	for (const [i, doc] of docs.entries()) {
 		const seen = new Set(doc.shown.split("\n").map(s => s.trim())).add("");
+		shown.set(doc, seen);
 		const overlaps = hits[i].map(words => words.reduce((sum, word) => sum + (word.includes("_") ? 2 : 1) /
 			Math.sqrt(frequency.get(word) ?? 1), 0));
 		for (const [index, text] of doc.lines.entries()) {
@@ -66,7 +70,7 @@ function shortlist(query: string, docs: readonly Source[]) {
 		length += item.text.length;
 		if (unique.size === 48) break;
 	}
-	return { candidates: [...unique.values()], scores, hits, docs };
+	return { candidates: [...unique.values()], scores, hits, docs, shown };
 }
 
 interface Selection {
@@ -93,25 +97,25 @@ const numbered = /^ *\d+[ \t]+(\S.*)$/;
 
 // Keep the paid token footprint, including framing at each source. Only trade
 // weak context for intact lines next to selected code in the same branch.
-function extendSpans(chosen: Map<string, Block>, selection: Selection) {
+function extendSpans(chosen: Map<string, Block>, selection: Selection, shown: Panel["shown"]) {
 	const selected = [...chosen.values()].flatMap(block => block.lines);
-	const views = new Map<Source, { shown: Set<string>; repeated: Set<string> }>();
+	const repeated = new Map<Source, Set<string>>();
 	for (const { doc, text } of selected) {
-		if (doc.search || views.has(doc) || !numbered.test(text)) continue;
+		if (doc.search || repeated.has(doc) || !numbered.test(text)) continue;
 		const seen = new Set<string>();
-		const repeated = new Set<string>();
+		const duplicates = new Set<string>();
 		for (const line of doc.lines) {
 			const body = numbered.exec(line)?.[1].trimEnd();
 			if (!body) continue;
-			if (seen.has(body)) repeated.add(body);
+			if (seen.has(body)) duplicates.add(body);
 			seen.add(body);
 		}
-		views.set(doc, { shown: new Set(doc.shown.split("\n").map(s => s.trim())), repeated });
+		repeated.set(doc, duplicates);
 	}
 	function source(doc: Source, text: string) {
-		const view = views.get(doc);
+		const duplicates = repeated.get(doc);
 		const body = numbered.exec(text)?.[1].trimEnd();
-		return view && body && !view.repeated.has(body) && !/^(?:#|\/\/|\/\*|\*|"""|''')/.test(body)
+		return duplicates && body && !duplicates.has(body) && !/^(?:#|\/\/|\/\*|\*|"""|''')/.test(body)
 			&& /[\p{L}_]{2}/u.test(body);
 	}
 	const anchors = selected.filter(c => source(c.doc, c.text));
@@ -122,7 +126,7 @@ function extendSpans(chosen: Map<string, Block>, selection: Selection) {
 			for (const { doc, index, score } of anchors) {
 				for (const i of [index - distance, index + distance]) {
 					const text = doc.lines[i];
-					if (text && text.length <= 512 && source(doc, text) && !views.get(doc)?.shown.has(text.trim())) {
+					if (text && text.length <= 512 && source(doc, text) && !shown.get(doc)?.has(text.trim())) {
 						yield { doc, index: i, score, text };
 					}
 				}
@@ -184,19 +188,20 @@ function exchange(chosen: Map<string, Block>, { cost, budget }: Selection,
 // A dense region can be absent from the lexical shortlist. Reuse the fitted
 // span head's full view scores; do not send another batch to the worker.
 function recoverRegions(chosen: Map<string, Block>, selection: Selection, ranked: readonly Candidate[],
-	{ docs, scores, hits }: NonNullable<ReturnType<typeof shortlist>>) {
+	{ docs, scores, hits, shown }: Panel) {
 	function* regions() {
 		const options: Candidate[] = [];
 		for (const [i, doc] of docs.entries()) {
 			if (doc.search) continue;
-			const shown = new Set(doc.shown.split("\n").map(s => s.trim()));
-			for (const line of chosen.get(doc.call)?.lines ?? []) shown.add(line.text.trim());
+			const visible = shown.get(doc);
+			const kept = chosen.get(doc.call)?.lines;
 			for (const [index, probability] of scores[i].entries()) {
 				if (probability < 0.5) continue;
 				const text = doc.lines[index];
 				const body = numbered.exec(text)?.[1];
-				if (!body || text.length > 512 || shown.has(text.trim()) || /^(?:#|\/\/|\*)/.test(body) ||
-					!/[\p{L}_]{2}/u.test(body)) continue;
+				if (!body || text.length > 512 || /^(?:#|\/\/|\*)/.test(body) || !/[\p{L}_]{2}/u.test(body)) continue;
+				const trimmed = text.trim();
+				if (visible?.has(trimmed) || kept?.some(line => line.text.trim() === trimmed)) continue;
 				const support = scores[i].slice(Math.max(0, index - 3), index + 4).reduce((sum, p) => sum + p, 0) / 7;
 				options.push({ doc, index, text, score: probability + support });
 			}
@@ -220,7 +225,7 @@ function recoverRegions(chosen: Map<string, Block>, selection: Selection, ranked
 	}, regions());
 }
 
-function nextEdit(chosen: Map<string, Block>, selection: Selection, docs: readonly Source[],
+function nextEdit(chosen: Map<string, Block>, selection: Selection, { docs, shown }: Panel,
 	predictions: ReturnType<typeof editLocations>) {
 	if (![...chosen.values()].some(block => block.lines.some(c => !c.doc.search && numbered.test(c.text)))) return chosen;
 	function* alternatives() {
@@ -228,12 +233,14 @@ function nextEdit(chosen: Map<string, Block>, selection: Selection, docs: readon
 		const options: Candidate[] = [];
 		for (const [i, doc] of docs.entries()) {
 			if (doc.search) continue;
-			const shown = new Set(doc.shown.split("\n").map(s => s.trim()));
+			const visible = shown.get(doc);
 			const base = selection.cost(doc.call, "");
 			for (const [index, prediction] of predictions[i].entries()) {
 				if (prediction.score <= 0) continue;
 				const text = doc.lines[index];
-				if (text.length > 512 || !numbered.test(text) || shown.has(text.trim()) || selected.has(text.trim())) continue;
+				if (text.length > 512 || !numbered.test(text)) continue;
+				const trimmed = text.trim();
+				if (visible?.has(trimmed) || selected.has(trimmed)) continue;
 				const price = selection.cost(doc.call, `\n${text}`) - base;
 				options.push({ doc, index, text, score: prediction.score / Math.sqrt(Math.max(10, price)) });
 			}
@@ -283,7 +290,7 @@ export async function select(query: string, docs: readonly Source[], selection: 
 		chosen.set(call, block);
 		if (++count === coherenceWindow && !selection.bonus) break;
 	}
-	const result = recoverRegions(extendSpans(chosen, selection), selection, ranked, panel);
-	const final = locations ? nextEdit(result, selection, docs, locations) : result;
+	const result = recoverRegions(extendSpans(chosen, selection, panel.shown), selection, ranked, panel);
+	const final = locations ? nextEdit(result, selection, panel, locations) : result;
 	return new Map(Array.from(final, ([call, block]) => [call, block.extra]));
 }

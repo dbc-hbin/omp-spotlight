@@ -12,11 +12,16 @@ from .action import ROW, source, words
 SIGNATURE = re.compile(r'^(?:async +)?(?:def|class|function|func|interface|struct|impl|fn)\s+')
 
 
-def design(task: str, steps: list[dict], inputs: list) -> tuple[np.ndarray, list[tuple[int, int]]]:
+def design(
+    task: str, steps: list[dict], inputs: list, paths: list[str] | None = None
+) -> tuple[np.ndarray, list[tuple[int, int]]]:
     """Build per-code-line continuity features and their (step, line) coordinates."""
-    paths = [source(s) for s in steps]
+    paths = [source(s) for s in steps] if paths is None else paths
     query = words(task)
     views = [i for i, (_, _, code) in enumerate(inputs) if code.any()]
+    by_path = {}
+    for k in views:
+        by_path.setdefault(paths[k], []).append(k)
     n = len(views)
     X = []
     coords = []
@@ -24,6 +29,7 @@ def design(task: str, steps: list[dict], inputs: list) -> tuple[np.ndarray, list
     for order, j in enumerate(views):
         lines, _, code = inputs[j]
         path = paths[j]
+        filename = path.split('/')[-1]
         ids = np.flatnonzero(code)
         body = [ROW.match(lines[i])[2] for i in ids]
         clean = [s.strip() for s in body]
@@ -31,7 +37,7 @@ def design(task: str, steps: list[dict], inputs: list) -> tuple[np.ndarray, list
         freq = Counter(k for token in tokens for k in token)
         allv = set(freq)
         later = set().union(*commands[j + 1:])
-        related = [k for k in views if paths[k] == path]
+        related = by_path[path]
         hits = allv & query
         count = len(ids)
         decl = np.array([bool(SIGNATURE.search(z)) for z in clean])
@@ -40,8 +46,8 @@ def design(task: str, steps: list[dict], inputs: list) -> tuple[np.ndarray, list
         recent = sum(k > j for k in related)
         env = [
             math.log1p(count), float(n - order == 1), 1 / (n - order), 1 / (recent + 1),
-            len(related), len(hits) / math.sqrt(count), bool(path.split('/')[-1] in task),
-            sum(path.split('/')[-1] in t['command'] for t in steps[j + 1:]),
+            len(related), len(hits) / math.sqrt(count), bool(filename in task),
+            sum(filename in t['command'] for t in steps[j + 1:]),
             len(allv & later) / math.sqrt(count), len(steps) - j, 'test' in path.casefold(),
         ]
         for k, (ix, text, t) in enumerate(zip(ids, clean, tokens, strict=True)):
@@ -70,10 +76,12 @@ class Continuity:
     def __init__(self, weights: dict) -> None:
         self.p = {k: mx.array(v, dtype=mx.float32) for k, v in weights.items()}
 
-    def predict(self, task: str, steps: list[dict], inputs: list) -> list[np.ndarray]:
+    def predict(
+        self, task: str, steps: list[dict], inputs: list, paths: list[str] | None = None
+    ) -> list[np.ndarray]:
         """Return per-step continuity scores aligned with text line counts."""
-        x, coords = design(task, steps, inputs)
-        out = [np.zeros(len(s['text'].split('\n')), 'f') for s in steps]
+        x, coords = design(task, steps, inputs, paths=paths)
+        out = [np.zeros(len(lines), 'f') for lines, _, _ in inputs]
         if coords:
             p = self.p
             z = mx.clip((mx.array(x) - p['mean']) / p['scale'], -4, 4)
