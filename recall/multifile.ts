@@ -80,18 +80,24 @@ const weights = [
 ] as const;
 
 export function recoveryOrder(lines: readonly string[], query: string, heat: string, visible: ReadonlySet<number>): number[] {
-	const q = intent(query);
-	const hidden: { readonly index: number; readonly score: number }[] = [];
+	// Only a peak-heat match or a requested key definition can spend the savings
+	// from repeated paths. Reject other rows before tokenizing and scoring them.
+	const keys = /\b(?:config(?:uration)?|settings?|preference|option)\s+keys?\b|(?:설정|옵션|환경)\s*키/i.test(query);
+	const definition = /(?:^|\s)[\w$]+\s*(?::\s*[\w.]+\s*)?=\s*["'][\w-]+(?:\.[\w-]+)+["']/;
+	let q: Intent | undefined;
+	const hidden: { readonly index: number; readonly score: number; readonly key: boolean }[] = [];
 	for (const [index, line] of lines.entries()) {
 		if (visible.has(index)) continue;
+		const key = keys && definition.test(line);
+		if (!key && heat[index] !== "9") continue;
 		const record = /^((?:[A-Za-z]:[\\/])?[^:\r\n]+):[1-9]\d*:/.exec(line);
 		if (!record || !/[^\s\d]/.test(record[1])) continue;
-		const row = features(record[1], line.slice(record[0].length), q);
+		const row = features(record[1], line.slice(record[0].length), q ??= intent(query));
 		const residual = weights.reduce<number>((sum, w, j) => sum + w * row[j], 0);
 		const digit = heat.charCodeAt(index) - 48;
 		const base = digit >= 0 && digit <= 9 ? digit : 0;
 		// Only the blend was selected on cached multilingual dev heat, not a training feature.
-		hidden.push({ index, score: base + 2 * residual });
+		hidden.push({ index, score: base + 2 * residual, key });
 	}
-	return hidden.sort((a, b) => b.score - a.score).map(row => row.index);
+	return hidden.sort((a, b) => Number(b.key) - Number(a.key) || b.score - a.score).map(row => row.index);
 }
